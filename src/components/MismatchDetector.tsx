@@ -1,5 +1,5 @@
 import React from 'react';
-import { MismatchReview } from '../types';
+import { MismatchReview, ReviewRecord } from '../types';
 
 interface MismatchDetectorProps {
   mismatches: MismatchReview[];
@@ -7,6 +7,7 @@ interface MismatchDetectorProps {
   activeMismatchOnly: boolean;
   onToggleMismatchFilter: () => void;
   onSelectReviewListing: (listingId: string) => void;
+  onInspectReview?: (review: ReviewRecord) => void;
 }
 
 export const MismatchDetector: React.FC<MismatchDetectorProps> = ({
@@ -15,6 +16,7 @@ export const MismatchDetector: React.FC<MismatchDetectorProps> = ({
   activeMismatchOnly,
   onToggleMismatchFilter,
   onSelectReviewListing,
+  onInspectReview,
 }) => {
   const preview = mismatches.slice(0, 4);
 
@@ -85,6 +87,15 @@ export const MismatchDetector: React.FC<MismatchDetectorProps> = ({
                 <p className="text-xs text-[#475550] leading-relaxed line-clamp-2">
                   “{review.comment}”
                 </p>
+                {onInspectReview && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectReview(review)}
+                    className="text-[11px] font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+                  >
+                    Quick inspect →
+                  </button>
+                )}
               </div>
             );
           })}

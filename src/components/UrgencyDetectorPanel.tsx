@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { ShieldAlert, AlertTriangle, ArrowUpRight, CheckCircle2, Send } from 'lucide-react';
-import { ReviewAnnotation, UrgencyCategory, UrgencySummary } from '../types';
+import { ReviewAnnotation, ReviewRecord, UrgencyCategory, UrgencySummary } from '../types';
 
 interface UrgencyDetectorPanelProps {
   summary: UrgencySummary;
   annotations: Record<string, ReviewAnnotation>;
   onInspectReviewListing: (listingId: string) => void;
+  onInspectReview?: (review: ReviewRecord) => void;
   onEscalateToTriage: (reviewIds: Array<string | number>, label: string) => void;
 }
 
@@ -21,6 +22,7 @@ export const UrgencyDetectorPanel: React.FC<UrgencyDetectorPanelProps> = ({
   summary,
   annotations,
   onInspectReviewListing,
+  onInspectReview,
   onEscalateToTriage,
 }) => {
   const [catFilter, setCatFilter] = useState<'all' | UrgencyCategory>('all');
@@ -184,7 +186,11 @@ export const UrgencyDetectorPanel: React.FC<UrgencyDetectorPanelProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => onInspectReviewListing(sig.review.listingId)}
+                    onClick={() =>
+                      onInspectReview
+                        ? onInspectReview(sig.review)
+                        : onInspectReviewListing(sig.review.listingId)
+                    }
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-[#475550] hover:text-[#1E5B4C] cursor-pointer"
                   >
                     Inspect <ArrowUpRight className="w-3 h-3" />

@@ -18,6 +18,10 @@ import {
   UserCheck,
   History,
   Plus,
+  Printer,
+  Sparkles,
+  ShieldCheck,
+  Users,
 } from 'lucide-react';
 import {
   CustomReplyTemplate,
@@ -33,6 +37,7 @@ import {
   renderCustomReplyTemplate,
   ReplyTone,
 } from '../services/replyTemplates';
+import { analyzeReplyDraft } from '../services/replyQuality';
 import { computeFollowUpAgingDays } from '../services/forecastEngine';
 import { computeResponseSlaMetrics } from '../services/portfolioEngine';
 
@@ -66,6 +71,7 @@ interface ActionQueueProps {
   onChangeSlaTargetDays?: (days: number) => void;
   onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
   onOpenTemplates: () => void;
+  onOpenDispatchSheet?: () => void;
   onJumpToReviews: (listingId?: string) => void;
 }
 
@@ -83,9 +89,11 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   onChangeSlaTargetDays,
   onUpdateAnnotation,
   onOpenTemplates,
+  onOpenDispatchSheet,
   onJumpToReviews,
 }) => {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('open');
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [draggedId, setDraggedId] = useState<string | number | null>(null);
@@ -180,6 +188,33 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
     [allItems]
   );
 
+  const workloadStats = useMemo(() => {
+    const names = Array.from(
+      new Set([
+        ...coHostRoster,
+        ...allItems.map((i) => i.assignee).filter((x): x is string => Boolean(x)),
+      ])
+    );
+    const activeItems = allItems.filter((i) => !i.isResolved);
+    const rows = names.map((name) => {
+      const assigned = activeItems.filter((i) => i.assignee === name);
+      const working = assigned.filter((i) => i.workflowStatus === 'working').length;
+      const overdue = assigned.filter(
+        (i) => !i.repliedAt && i.agingDays !== null && i.agingDays > slaTargetDays
+      ).length;
+      return { name, total: assigned.length, working, overdue };
+    });
+    const unassignedCount = activeItems.filter((i) => !i.assignee).length;
+    const maxTotal = Math.max(1, unassignedCount, ...rows.map((r) => r.total));
+    return { rows, unassignedCount, maxTotal, totalActive: activeItems.length };
+  }, [allItems, coHostRoster, slaTargetDays]);
+
+  const matchesAssignee = (item: QueueItem) => {
+    if (assigneeFilter === 'all') return true;
+    if (assigneeFilter === '__unassigned__') return !item.assignee;
+    return item.assignee === assigneeFilter;
+  };
+
   const visibleItems = useMemo(() => {
     let base: QueueItem[];
     switch (queueFilter) {
@@ -199,13 +234,18 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         base = allItems.filter((i) => !i.isResolved);
         break;
     }
+    base = base.filter((item) => {
+      if (assigneeFilter === 'all') return true;
+      if (assigneeFilter === '__unassigned__') return !item.assignee;
+      return item.assignee === assigneeFilter;
+    });
     if (overdueOnly) {
       return base.filter(
         (i) => !i.isResolved && !i.repliedAt && i.agingDays !== null && i.agingDays > slaTargetDays
       );
     }
     return base;
-  }, [allItems, queueFilter, overdueOnly, slaTargetDays]);
+  }, [allItems, queueFilter, assigneeFilter, overdueOnly, slaTargetDays]);
 
   const getDraftForItem = (item: QueueItem): string => {
     const key = String(item.review.id);
@@ -397,6 +437,16 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenDispatchSheet && (
+            <button
+              type="button"
+              onClick={onOpenDispatchSheet}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#14231F] cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#1E5B4C]" />
+              Cleaner dispatch sheet
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenTemplates}
@@ -538,6 +588,95 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         </div>
       </div>
 
+      {/* Co-host & Cleaner Workload Balance + Owner Filter Chips */}
+      <div className="px-6 py-3.5 border-b border-[#E2E6E3] bg-white space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14231F]">
+            <Users className="w-3.5 h-3.5 text-[#1E5B4C]" />
+            <span>Co-host &amp; cleaner workload balance</span>
+            <span className="font-normal text-[#64726D]">
+              ({workloadStats.totalActive} active items)
+            </span>
+          </div>
+          {assigneeFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setAssigneeFilter('all')}
+              className="text-[11px] font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+            >
+              Show all owners
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setAssigneeFilter((prev) => (prev === '__unassigned__' ? 'all' : '__unassigned__'))
+            }
+            className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+              assigneeFilter === '__unassigned__'
+                ? 'bg-[#FFFBEB] border-[#F59E0B]'
+                : 'bg-[#FAFBF9] border-[#E2E6E3] hover:border-[#1E5B4C]'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[#14231F]">Unassigned</span>
+              <span className="font-mono font-semibold text-[#B45309]">
+                {workloadStats.unassignedCount}
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#E8ECE9] mt-1.5 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#D97706]"
+                style={{
+                  width: `${Math.round(
+                    (workloadStats.unassignedCount / workloadStats.maxTotal) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+          </button>
+
+          {workloadStats.rows.map((row) => {
+            const active = assigneeFilter === row.name;
+            return (
+              <button
+                key={row.name}
+                type="button"
+                onClick={() => setAssigneeFilter(active ? 'all' : row.name)}
+                className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#EBF3F0] border-[#1E5B4C]'
+                    : 'bg-[#FAFBF9] border-[#E2E6E3] hover:border-[#1E5B4C]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <span className="font-semibold text-[#14231F] truncate">{row.name}</span>
+                  <span className="font-mono font-semibold text-[#1E5B4C] shrink-0">
+                    {row.total}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#E8ECE9] mt-1.5 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${
+                      row.overdue > 0 ? 'bg-[#BE123C]' : 'bg-[#1E5B4C]'
+                    }`}
+                    style={{
+                      width: `${Math.round((row.total / workloadStats.maxTotal) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-[10px] text-[#64726D] mt-1 font-mono">
+                  {row.working} working · {row.overdue} overdue
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Filter pills & List/Kanban view toggle */}
       <div className="px-6 py-3.5 bg-[#FAFBFA] border-b border-[#E2E6E3] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -619,7 +758,9 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
             { key: 'working', title: 'Working', accent: 'border-t-[#1E5B4C]' },
             { key: 'resolved', title: 'Resolved', accent: 'border-t-[#15803D]' },
           ] as Array<{ key: TriageWorkflowStatus; title: string; accent: string }>).map((col) => {
-            const colItems = allItems.filter((i) => i.workflowStatus === col.key);
+            const colItems = allItems.filter(
+              (i) => i.workflowStatus === col.key && matchesAssignee(i)
+            );
             const isOver = dragOverCol === col.key;
             return (
               <div
@@ -1063,6 +1204,71 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
                           }
                           className="w-full p-2.5 rounded-md bg-white border border-[#DCE4E1] text-xs text-[#14231F] leading-relaxed"
                         />
+
+                        {(() => {
+                          const qc = analyzeReplyDraft(currentDraft, review);
+                          const badgeCls =
+                            qc.verdict === 'Strong'
+                              ? 'bg-[#ECFDF3] border-[#BBF7D0] text-[#15803D]'
+                              : qc.verdict === 'Good'
+                              ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                              : 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]';
+                          return (
+                            <div className="rounded-lg bg-white border border-[#DCE4E1] p-2.5 space-y-1.5 text-[11px]">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-[#14231F]">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                                  Pre-send tone &amp; empathy check
+                                </span>
+                                <div className="flex items-center gap-2 font-mono">
+                                  <span className="text-[#64726D]">{qc.wordCount}w</span>
+                                  <span className="text-[#64726D]">
+                                    VADER {qc.replyCompound >= 0 ? `+${qc.replyCompound.toFixed(2)}` : qc.replyCompound.toFixed(2)}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded border font-semibold ${badgeCls}`}>
+                                    {qc.score}/100 · {qc.verdict}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                                <span className={qc.hasEmpathy ? 'text-[#15803D]' : 'text-[#B45309]'}>
+                                  {qc.hasEmpathy ? '✓ Empathy' : '○ Missing empathy'}
+                                </span>
+                                <span className={qc.hasActionPlan ? 'text-[#15803D]' : 'text-[#64726D]'}>
+                                  {qc.hasActionPlan ? '✓ Action detail' : '○ Action detail'}
+                                </span>
+                                <span className={qc.hasSignOff ? 'text-[#15803D]' : 'text-[#64726D]'}>
+                                  {qc.hasSignOff ? '✓ Sign-off' : '○ Sign-off'}
+                                </span>
+                                {!qc.hasEmpathy && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplyDrafts((prev) => ({
+                                        ...prev,
+                                        [rKey]: `Thank you for sharing this feedback—we sincerely appreciate you letting us know. ${currentDraft}`,
+                                      }))
+                                    }
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EBF3F0] text-[#1E5B4C] font-semibold cursor-pointer"
+                                  >
+                                    <Sparkles className="w-2.5 h-2.5" />
+                                    Add empathy opener
+                                  </button>
+                                )}
+                              </div>
+
+                              {qc.defensivePhrases.length > 0 && (
+                                <p className="text-[#BE123C] font-medium">
+                                  Warning: {qc.defensivePhrases.join(' · ')}
+                                </p>
+                              )}
+                              {qc.tips.length > 0 && qc.verdict !== 'Strong' && (
+                                <p className="text-[#64726D]">Tip: {qc.tips[0]}</p>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <button

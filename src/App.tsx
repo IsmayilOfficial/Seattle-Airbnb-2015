@@ -243,6 +243,17 @@ import { UrgencyDetectorPanel } from './components/UrgencyDetectorPanel';
 import { TopicDriftChart } from './components/TopicDriftChart';
 import { OwnerPacketModal } from './components/OwnerPacketModal';
 import { WorkspaceSettingsDrawer } from './components/WorkspaceSettingsDrawer';
+import {
+  computeGuestJourneyStages,
+  computeAmenityGaps,
+  buildSlackNotionMarkdownDigest,
+} from './services/guestJourneyAndAmenityEngine';
+import { GuestJourneyPanel } from './components/GuestJourneyPanel';
+import { AmenityGapPanel } from './components/AmenityGapPanel';
+import { DisclaimerGeneratorPanel } from './components/DisclaimerGeneratorPanel';
+import { CleanerDispatchModal } from './components/CleanerDispatchModal';
+import { ReviewInspectorDrawer } from './components/ReviewInspectorDrawer';
+import { OverviewJumpRail } from './components/OverviewJumpRail';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -438,7 +449,9 @@ export function App() {
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isOwnerPacketOpen, setIsOwnerPacketOpen] = useState(false);
+  const [isDispatchOpen, setIsDispatchOpen] = useState(false);
   const [scorecardListingId, setScorecardListingId] = useState<string | null>(null);
+  const [inspectedReview, setInspectedReview] = useState<ReviewRecord | null>(null);
 
   // Persist updates to localStorage
   useEffect(() => {
@@ -631,8 +644,10 @@ export function App() {
         setIsTourOpen(false);
         setIsSettingsOpen(false);
         setIsOwnerPacketOpen(false);
+        setIsDispatchOpen(false);
         setScorecardListingId(null);
         setDetailListingId(null);
+        setInspectedReview(null);
         return;
       }
 
@@ -963,6 +978,36 @@ export function App() {
   const seasonalTopicDrift = useMemo(
     () => computeSeasonalTopicDrift(reviewsForTrends, topicDefinitions),
     [reviewsForTrends, topicDefinitions]
+  );
+
+  const guestJourneyStages = useMemo(
+    () => computeGuestJourneyStages(filteredReviews, thresholds),
+    [filteredReviews, thresholds]
+  );
+
+  const amenityGaps = useMemo(
+    () => computeAmenityGaps(filteredReviews, listingMetaMap, thresholds),
+    [filteredReviews, listingMetaMap, thresholds]
+  );
+
+  const hasActiveFilters = useMemo(
+    () =>
+      filters.sentiment !== 'all' ||
+      Boolean(filters.listingId) ||
+      Boolean(filters.neighborhood) ||
+      Boolean(filters.topic) ||
+      Boolean(filters.topicB) ||
+      Boolean(filters.keyword) ||
+      Boolean(filters.month) ||
+      Boolean(filters.dateFrom) ||
+      Boolean(filters.dateTo) ||
+      filters.rating !== null ||
+      filters.mismatchOnly ||
+      filters.starredOnly ||
+      Boolean(filters.tag) ||
+      Boolean(filters.scoreRange) ||
+      Boolean(filters.search.trim()),
+    [filters]
   );
 
   const recentCutoffDate = useMemo(() => {
@@ -2084,6 +2129,35 @@ export function App() {
     filteredMismatches.length,
   ]);
 
+  const handleCopyMarkdownSummary = useCallback(() => {
+    const md = buildSlackNotionMarkdownDigest({
+      datasetLabel,
+      overview,
+      takeaway: executiveTakeaway,
+      urgency: urgencySummary,
+      triggeredAlerts,
+      revenueRisk: revenueRiskSummary,
+      clusters: complaintClusters,
+      topListings: allListings,
+      openFollowUpCount,
+    });
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(md).catch(() => {});
+    }
+    showToast('Copied Slack / Notion Markdown brief');
+  }, [
+    datasetLabel,
+    overview,
+    executiveTakeaway,
+    urgencySummary,
+    triggeredAlerts,
+    revenueRiskSummary,
+    complaintClusters,
+    allListings,
+    openFollowUpCount,
+    showToast,
+  ]);
+
   const handleInspectAlert = useCallback((alert: TriggeredAlert) => {
     if (alert.subjectType === 'listing') {
       setFilters({ ...EMPTY_FILTERS, listingId: alert.subjectId });
@@ -2247,6 +2321,10 @@ export function App() {
         onSelectTab={setActiveTab}
         onOpenImporter={() => setIsImporterOpen(true)}
         followUpCount={openFollowUpCount}
+        triggeredAlerts={triggeredAlerts}
+        criticalUrgencySignals={urgencySummary.signals.filter((s) => s.severity === 'critical')}
+        onInspectAlert={handleInspectAlert}
+        onInspectReview={setInspectedReview}
       />
 
       <StickyFilterBar
@@ -2289,6 +2367,8 @@ export function App() {
           onOpenTour={() => setIsTourOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenOwnerPacket={() => setIsOwnerPacketOpen(true)}
+          onOpenDispatchSheet={() => setIsDispatchOpen(true)}
+          onCopyMarkdownSummary={handleCopyMarkdownSummary}
           themeMode={themeMode}
           onToggleTheme={handleToggleTheme}
           canUndo={undoPast.length > 0}
@@ -2359,123 +2439,142 @@ export function App() {
               counts={quickSliceCounts}
             />
 
-            {showExecSection && overviewSections.executiveTakeaway && (
-              <ExecutiveTakeawayBanner
-                takeaway={executiveTakeaway}
-                onJumpToReviews={() => setActiveTab('reviews')}
-                onCopyDigest={handleCopyDigest}
-              />
+            <OverviewJumpRail overviewMode={overviewMode} hasActiveFilters={hasActiveFilters} />
+
+            {(showExecSection || showOpsSection) && (
+              <div id="sec-overview-alerts" className={`scroll-mt-28 ${sectionGap}`}>
+                {showExecSection && overviewSections.executiveTakeaway && (
+                  <ExecutiveTakeawayBanner
+                    takeaway={executiveTakeaway}
+                    onJumpToReviews={() => setActiveTab('reviews')}
+                    onCopyDigest={handleCopyDigest}
+                  />
+                )}
+
+                <WatchlistAlertsPanel
+                  rules={alertRules}
+                  triggeredAlerts={triggeredAlerts}
+                  onChangeRules={(next) => {
+                    pushUndoSnapshot();
+                    setAlertRules(next);
+                  }}
+                  onInspectAlert={handleInspectAlert}
+                />
+
+                <UrgencyDetectorPanel
+                  summary={urgencySummary}
+                  annotations={activeAnnotations}
+                  onInspectReviewListing={handleFilterListingReviews}
+                  onInspectReview={setInspectedReview}
+                  onEscalateToTriage={handleEscalateUrgentReviews}
+                />
+              </div>
             )}
 
             {(showExecSection || showOpsSection) && (
-              <WatchlistAlertsPanel
-                rules={alertRules}
-                triggeredAlerts={triggeredAlerts}
-                onChangeRules={(next) => {
-                  pushUndoSnapshot();
-                  setAlertRules(next);
-                }}
-                onInspectAlert={handleInspectAlert}
-              />
-            )}
+              <div id="sec-overview-journey" className={`scroll-mt-28 ${sectionGap}`}>
+                {showExecSection && overviewSections.metrics && (
+                  <OverviewMetrics
+                    overview={overview}
+                    thresholds={thresholds}
+                    datasetLabel={datasetLabel}
+                  />
+                )}
 
-            {showExecSection && overviewSections.metrics && (
-              <OverviewMetrics
-                overview={overview}
-                thresholds={thresholds}
-                datasetLabel={datasetLabel}
-              />
-            )}
+                {showExecSection && (
+                  <RevenueRiskPanel
+                    summary={revenueRiskSummary}
+                    onInspectListing={(id) => setDetailListingId(id)}
+                  />
+                )}
 
-            {showExecSection && (
-              <RevenueRiskPanel
-                summary={revenueRiskSummary}
-                onInspectListing={(id) => setDetailListingId(id)}
-              />
-            )}
+                <GuestJourneyPanel
+                  stages={guestJourneyStages}
+                  thresholds={thresholds}
+                  onFilterStageQuery={(q) => {
+                    handleUpdateFilters({ search: q });
+                    setActiveTab('reviews');
+                  }}
+                  onInspectReview={setInspectedReview}
+                />
 
-            {(showExecSection || showOpsSection) && (
-              <UrgencyDetectorPanel
-                summary={urgencySummary}
-                annotations={activeAnnotations}
-                onInspectReviewListing={handleFilterListingReviews}
-                onEscalateToTriage={handleEscalateUrgentReviews}
-              />
-            )}
+                {showExecSection && overviewSections.distribution && (
+                  <ChartsRow
+                    overview={overview}
+                    histogramBins={histogramBins}
+                    thresholds={thresholds}
+                    activeSentiment={filters.sentiment}
+                    onSelectSentiment={handleSelectSentiment}
+                    activeScoreRange={filters.scoreRange}
+                    onSelectScoreRange={(scoreRange) => handleUpdateFilters({ scoreRange })}
+                    activeListingId={filters.listingId}
+                    onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                    listings={allListings}
+                    paletteMode={paletteMode}
+                  />
+                )}
 
-            {showExecSection && overviewSections.distribution && (
-              <ChartsRow
-                overview={overview}
-                histogramBins={histogramBins}
-                thresholds={thresholds}
-                activeSentiment={filters.sentiment}
-                onSelectSentiment={handleSelectSentiment}
-                activeScoreRange={filters.scoreRange}
-                onSelectScoreRange={(scoreRange) => handleUpdateFilters({ scoreRange })}
-                activeListingId={filters.listingId}
-                onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-                listings={allListings}
-                paletteMode={paletteMode}
-              />
-            )}
-
-            {/* Interactive Seattle Map + Star Rating Distribution */}
-            {showExecSection &&
-              overviewSections.mapAndRatings &&
-              (activeDatasetId === 'seattle_airbnb' ? (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                  <div className="lg:col-span-7 flex flex-col">
-                    <SeattleMap
-                      neighborhoods={allNeighborhoods}
-                      thresholds={thresholds}
-                      activeNeighborhood={filters.neighborhood}
-                      onSelectNeighborhood={(neighborhood) =>
-                        handleUpdateFilters({ neighborhood })
-                      }
-                    />
-                  </div>
-                  <div className="lg:col-span-5 flex flex-col">
+                {/* Interactive Seattle Map + Star Rating Distribution */}
+                {showExecSection &&
+                  overviewSections.mapAndRatings &&
+                  (activeDatasetId === 'seattle_airbnb' ? (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                      <div className="lg:col-span-7 flex flex-col">
+                        <SeattleMap
+                          neighborhoods={allNeighborhoods}
+                          thresholds={thresholds}
+                          activeNeighborhood={filters.neighborhood}
+                          onSelectNeighborhood={(neighborhood) =>
+                            handleUpdateFilters({ neighborhood })
+                          }
+                        />
+                      </div>
+                      <div className="lg:col-span-5 flex flex-col">
+                        <RatingDistributionChart
+                          points={ratingDistribution}
+                          thresholds={thresholds}
+                          activeRating={filters.rating}
+                          onSelectRating={(rating) => handleUpdateFilters({ rating })}
+                        />
+                      </div>
+                    </div>
+                  ) : (
                     <RatingDistributionChart
                       points={ratingDistribution}
                       thresholds={thresholds}
                       activeRating={filters.rating}
                       onSelectRating={(rating) => handleUpdateFilters({ rating })}
                     />
-                  </div>
-                </div>
-              ) : (
-                <RatingDistributionChart
-                  points={ratingDistribution}
-                  thresholds={thresholds}
-                  activeRating={filters.rating}
-                  onSelectRating={(rating) => handleUpdateFilters({ rating })}
-                />
-              ))}
+                  ))}
 
-            {showOpsSection && (
-              <AutoTriagePanel
-                rules={autoTriageRules}
-                reviews={datasetReviews}
-                annotations={activeAnnotations}
-                topicDefinitions={topicDefinitions}
-                customTags={customTags}
-                onChangeRules={setAutoTriageRules}
-                onRunAutoTriage={handleRunAutoTriage}
-              />
-            )}
+                {showOpsSection && (
+                  <AutoTriagePanel
+                    rules={autoTriageRules}
+                    reviews={datasetReviews}
+                    annotations={activeAnnotations}
+                    topicDefinitions={topicDefinitions}
+                    customTags={customTags}
+                    onChangeRules={setAutoTriageRules}
+                    onRunAutoTriage={handleRunAutoTriage}
+                  />
+                )}
 
-            {showOpsSection && (
-              <TurnoverSopPanel
-                items={sopItems}
-                clusters={complaintClusters}
-                onToggleItem={handleToggleSopItem}
-                onAddItem={handleAddSopItem}
-                onDeleteItem={handleDeleteSopItem}
-                onSyncFromClusters={handleSyncSopFromClusters}
-              />
+                {showOpsSection && (
+                  <TurnoverSopPanel
+                    items={sopItems}
+                    clusters={complaintClusters}
+                    onToggleItem={handleToggleSopItem}
+                    onAddItem={handleAddSopItem}
+                    onDeleteItem={handleDeleteSopItem}
+                    onSyncFromClusters={handleSyncSopFromClusters}
+                    onOpenDispatchSheet={() => setIsDispatchOpen(true)}
+                  />
+                )}
+              </div>
             )}
 
             {(showExecSection || showOpsSection) && (
+              <div id="sec-overview-trends" className="scroll-mt-28">
               <CollapsibleGroup
                 id="trends"
                 title="Trends, trajectories & momentum"
@@ -2563,6 +2662,7 @@ export function App() {
                   topicDefinitions={topicDefinitions}
                 />
               </CollapsibleGroup>
+              </div>
             )}
 
             {showExecSection && (
@@ -2600,6 +2700,7 @@ export function App() {
             )}
 
             {(showPricingSection || showOpsSection) && (
+              <div id="sec-overview-simulator" className="scroll-mt-28">
               <CollapsibleGroup
                 id="valueAndGoals"
                 title="Price value, mismatches & SLA goals"
@@ -2627,6 +2728,7 @@ export function App() {
                           handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
                         }
                         onSelectReviewListing={handleFilterListingReviews}
+                        onInspectReview={setInspectedReview}
                       />
                     </div>
                   </div>
@@ -2685,13 +2787,15 @@ export function App() {
                   />
                 )}
               </CollapsibleGroup>
+              </div>
             )}
 
             {showOpsSection && (
+              <div id="sec-overview-topics" className="scroll-mt-28">
               <CollapsibleGroup
                 id="topicsAndClusters"
                 title="Topics, velocity, complaint clusters & phrase contrast"
-                subtitle="Cross-filterable themes, fastest rising/cooling topics, auto-grouped negative clusters, and praise vs. critique phrases"
+                subtitle="Cross-filterable themes, fastest rising/cooling topics, auto-grouped negative clusters, amenity gaps, and listing disclaimers"
                 summary={`${topicInsights.length} topics · ${complaintClusters.length} clusters`}
                 collapsed={Boolean(collapsedGroups.topicsAndClusters)}
                 onToggle={handleToggleGroup}
@@ -2754,10 +2858,29 @@ export function App() {
                     )}
                   </div>
                 )}
+
+                <AmenityGapPanel
+                  gaps={amenityGaps}
+                  onFilterAmenityQuery={(q) => {
+                    handleUpdateFilters({ search: q });
+                    setActiveTab('reviews');
+                  }}
+                  onInspectListing={(id) => setDetailListingId(id)}
+                  onInspectReview={setInspectedReview}
+                />
+
+                <DisclaimerGeneratorPanel
+                  reviews={datasetReviews}
+                  listings={allListings}
+                  clusters={complaintClusters}
+                  onCopied={(msg) => showToast(msg)}
+                />
               </CollapsibleGroup>
+              </div>
             )}
 
             {(overviewMode === 'all' || showPricingSection) && (
+              <div id="sec-overview-listings" className="scroll-mt-28">
               <CollapsibleGroup
                 id="dataAndListings"
                 title="Listings table, keywords & dataset health"
@@ -2820,6 +2943,7 @@ export function App() {
                   />
                 )}
               </CollapsibleGroup>
+              </div>
             )}
           </div>
         )}
@@ -2963,6 +3087,7 @@ export function App() {
             }}
             onUpdateAnnotation={handleUpdateAnnotation}
             onOpenTemplates={() => setIsTemplatesOpen(true)}
+            onOpenDispatchSheet={() => setIsDispatchOpen(true)}
             onJumpToReviews={(listingId) => {
               if (listingId) setFilters({ ...EMPTY_FILTERS, listingId });
               setActiveTab('reviews');
@@ -3126,6 +3251,7 @@ export function App() {
         starredCount={starredReviewCount}
         onOpenTriage={() => setActiveTab('triage')}
         onCopyDigest={handleCopyDigest}
+        onCopyMarkdown={handleCopyMarkdownSummary}
       />
 
       <ReplyTemplatesModal
@@ -3249,6 +3375,45 @@ export function App() {
         sopItems={sopItems}
         listingTitleMap={listingTitleMap}
         datasetLabel={datasetLabel}
+      />
+
+      <CleanerDispatchModal
+        isOpen={isDispatchOpen}
+        onClose={() => setIsDispatchOpen(false)}
+        listings={allListings}
+        coHostRoster={coHostRoster}
+        sopItems={sopItems}
+        clusters={complaintClusters}
+        amenityGaps={amenityGaps}
+        urgencySignals={urgencySummary.signals}
+      />
+
+      <ReviewInspectorDrawer
+        review={inspectedReview}
+        listingTitle={
+          inspectedReview
+            ? listingTitleMap[inspectedReview.listingId] ?? inspectedReview.listingId
+            : ''
+        }
+        neighborhood={
+          inspectedReview
+            ? listingMetaMap[inspectedReview.listingId]?.neighborhood ??
+              inspectedReview.neighborhood
+            : undefined
+        }
+        annotation={
+          inspectedReview ? activeAnnotations[String(inspectedReview.id)] : undefined
+        }
+        thresholds={thresholds}
+        topicDefinitions={topicDefinitions}
+        coHostRoster={coHostRoster}
+        onClose={() => setInspectedReview(null)}
+        onUpdateAnnotation={handleUpdateAnnotation}
+        onJumpToReviews={(listingId) => {
+          setInspectedReview(null);
+          handleFilterListingReviews(listingId);
+        }}
+        onOpenListingDetail={(listingId) => setDetailListingId(listingId)}
       />
 
       <MobileBottomNav

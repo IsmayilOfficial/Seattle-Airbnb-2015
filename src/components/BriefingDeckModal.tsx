@@ -24,6 +24,7 @@ interface BriefingDeckModalProps {
   starredCount: number;
   onOpenTriage: () => void;
   onCopyDigest?: () => void;
+  onCopyMarkdown?: () => void;
 }
 
 const TOTAL_SLIDES = 5;
@@ -48,9 +49,11 @@ export const BriefingDeckModal: React.FC<BriefingDeckModalProps> = ({
   starredCount,
   onOpenTriage,
   onCopyDigest,
+  onCopyMarkdown,
 }) => {
   const [slide, setSlide] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
 
   useEffect(() => {
     if (isOpen) setSlide(0);
@@ -126,6 +129,21 @@ export const BriefingDeckModal: React.FC<BriefingDeckModalProps> = ({
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5 text-[#1E5B4C]" />}
                 <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy digest'}</span>
+              </button>
+            )}
+            {onCopyMarkdown && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyMarkdown();
+                  setCopiedMd(true);
+                  window.setTimeout(() => setCopiedMd(false), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[#E2E6E3] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
+                title="Copy formatted Markdown summary for Slack or Notion"
+              >
+                {copiedMd ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5 text-[#1E5B4C]" />}
+                <span className="hidden sm:inline">{copiedMd ? 'Copied MD' : 'Markdown'}</span>
               </button>
             )}
             <button

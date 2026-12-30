@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckSquare, ClipboardList, Plus, Sparkles, Square, Trash2 } from 'lucide-react';
+import { CheckSquare, ClipboardList, Plus, Sparkles, Square, Trash2, Printer } from 'lucide-react';
 import { ComplaintCluster, SopChecklistItem } from '../types';
 
 interface TurnoverSopPanelProps {
@@ -9,6 +9,7 @@ interface TurnoverSopPanelProps {
   onAddItem: (item: Omit<SopChecklistItem, 'id' | 'completed'>) => void;
   onDeleteItem: (id: string) => void;
   onSyncFromClusters: () => void;
+  onOpenDispatchSheet?: () => void;
 }
 
 export const TurnoverSopPanel: React.FC<TurnoverSopPanelProps> = ({
@@ -18,6 +19,7 @@ export const TurnoverSopPanel: React.FC<TurnoverSopPanelProps> = ({
   onAddItem,
   onDeleteItem,
   onSyncFromClusters,
+  onOpenDispatchSheet,
 }) => {
   const [title, setTitle] = useState('');
   const [topicLabel, setTopicLabel] = useState('Cleanliness');
@@ -50,16 +52,28 @@ export const TurnoverSopPanel: React.FC<TurnoverSopPanelProps> = ({
             </p>
           </div>
         </div>
-        {clusters.length > 0 && (
-          <button
-            type="button"
-            onClick={onSyncFromClusters}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CFE0D9] bg-[#EBF3F0] hover:bg-[#DCE9E4] text-xs font-semibold text-[#1E5B4C] cursor-pointer shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Generate from clusters ({clusters.length})
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenDispatchSheet && (
+            <button
+              type="button"
+              onClick={onOpenDispatchSheet}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E6E3] hover:border-[#1E5B4C] bg-white text-xs font-medium text-[#14231F] cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#1E5B4C]" />
+              Print cleaner sheet
+            </button>
+          )}
+          {clusters.length > 0 && (
+            <button
+              type="button"
+              onClick={onSyncFromClusters}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CFE0D9] bg-[#EBF3F0] hover:bg-[#DCE9E4] text-xs font-semibold text-[#1E5B4C] cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Generate from clusters ({clusters.length})
+            </button>
+          )}
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">

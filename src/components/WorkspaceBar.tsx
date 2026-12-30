@@ -26,6 +26,8 @@ import {
   Sun,
   Settings,
   FileCheck2,
+  ClipboardCheck,
+  FileText,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -63,6 +65,8 @@ interface WorkspaceBarProps {
   onOpenTour?: () => void;
   onOpenSettings?: () => void;
   onOpenOwnerPacket?: () => void;
+  onOpenDispatchSheet?: () => void;
+  onCopyMarkdownSummary?: () => void;
   themeMode?: ThemeMode;
   onToggleTheme?: () => void;
   canUndo?: boolean;
@@ -110,6 +114,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onOpenTour,
   onOpenSettings,
   onOpenOwnerPacket,
+  onOpenDispatchSheet,
+  onCopyMarkdownSummary,
   themeMode = 'light',
   onToggleTheme,
   canUndo = false,
@@ -670,6 +676,26 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                   >
                     <FileCheck2 className="w-3.5 h-3.5 text-[#1E5B4C]" />
                     Owner summary packet
+                  </button>
+                )}
+                {onOpenDispatchSheet && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onOpenDispatchSheet(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Cleaner dispatch sheet
+                  </button>
+                )}
+                {onCopyMarkdownSummary && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onCopyMarkdownSummary(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Copy Slack / Notion Markdown
                   </button>
                 )}
                 <button

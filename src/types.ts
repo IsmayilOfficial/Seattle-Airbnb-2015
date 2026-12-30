@@ -838,3 +838,58 @@ export interface WorkspaceBackupPayload {
   paletteMode?: PaletteMode;
   coHostRoster?: string[];
 }
+
+export type JourneyStageKey = 'booking' | 'checkin' | 'stay' | 'checkout';
+
+export interface GuestJourneyStageMetric {
+  stage: JourneyStageKey;
+  label: string;
+  subtitle: string;
+  mentionCount: number;
+  positiveCount: number;
+  negativeCount: number;
+  positivePct: number;
+  negativePct: number;
+  avgCompound: number;
+  delightIndex: number; // 0..100
+  samplePraise?: ReviewRecord;
+  sampleFriction?: ReviewRecord;
+  reviewIds: Array<string | number>;
+  searchQuery: string;
+}
+
+export interface AmenityGapMetric {
+  key: string;
+  label: string;
+  mentionCount: number;
+  negativeCount: number;
+  negativePct: number;
+  avgCompound: number;
+  severity: 'high' | 'medium' | 'low';
+  affectedListings: Array<{ listingId: string; title: string; negativeCount: number }>;
+  sampleReview?: ReviewRecord;
+  searchQuery: string;
+}
+
+export interface GeneratedDisclaimer {
+  id: string;
+  topicLabel: string;
+  title: string;
+  warmText: string;
+  conciseText: string;
+  mentionCount: number;
+  avgCompound: number;
+}
+
+export interface ReplyQualityCheck {
+  score: number; // 0..100
+  verdict: 'Strong' | 'Good' | 'Needs polish';
+  wordCount: number;
+  replyCompound: number;
+  hasEmpathy: boolean;
+  hasActionPlan: boolean;
+  hasSignOff: boolean;
+  defensivePhrases: string[];
+  tips: string[];
+}
+
