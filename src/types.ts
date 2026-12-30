@@ -653,6 +653,77 @@ export interface ActivityTimelinePoint {
   interventions: InterventionEntry[];
 }
 
+export type OverviewMode = 'executive' | 'ops' | 'pricing' | 'all';
+
+export interface RevenueRiskListing {
+  listingId: string;
+  title: string;
+  neighborhood: string;
+  nightlyPrice: number;
+  avgRating: number | null;
+  avgCompound: number;
+  negativePct: number;
+  reviewCount: number;
+  superhostStatus: 'safe' | 'watch' | 'at_risk';
+  monthlyRevenueAtRisk: number;
+  riskReasons: string[];
+}
+
+export interface RevenueRiskSummary {
+  totalMonthlyRisk: number;
+  annualizedRisk: number;
+  atRiskListingsCount: number;
+  superhostAtRiskCount: number;
+  superhostWatchCount: number;
+  portfolioAvgRating: number | null;
+  listings: RevenueRiskListing[];
+}
+
+export interface TopicVelocityItem {
+  key: TopicKey;
+  label: string;
+  earlierCompound: number;
+  recentCompound: number;
+  deltaCompound: number;
+  earlierCount: number;
+  recentCount: number;
+  direction: 'rising' | 'falling' | 'steady';
+}
+
+export interface NeighborhoodGapRow {
+  neighborhood: string;
+  listingCount: number;
+  reviewCount: number;
+  avgPrice: number | null;
+  priceDeltaVsCity: number | null;
+  avgCompound: number;
+  sentimentDeltaVsCity: number;
+  strongestTopic: string;
+  weakestTopic: string;
+  positioning: 'premium_leader' | 'value_gem' | 'overpriced_risk' | 'needs_polish';
+}
+
+export interface AutoTriageRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  maxCompound?: number;
+  maxRating?: number;
+  topicKey?: string;
+  actionTag: string;
+  actionStar: boolean;
+  actionStatus: TriageWorkflowStatus;
+}
+
+export interface SopChecklistItem {
+  id: string;
+  title: string;
+  topicLabel: string;
+  frequency: 'Every turnover' | 'Weekly' | 'Monthly';
+  completed: boolean;
+  sourceClusterId?: string;
+}
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -678,4 +749,8 @@ export interface WorkspaceBackupPayload {
   interventions?: InterventionEntry[];
   savedQueries?: SavedQueryPreset[];
   themeMode?: ThemeMode;
+  overviewMode?: OverviewMode;
+  autoTriageRules?: AutoTriageRule[];
+  sopItems?: SopChecklistItem[];
+  slaTargetDays?: number;
 }

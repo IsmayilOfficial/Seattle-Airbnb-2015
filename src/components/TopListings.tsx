@@ -270,7 +270,154 @@ export const TopListings: React.FC<TopListingsProps> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile card layout */}
+      <div className="md:hidden divide-y divide-[#ECEFED]">
+        {effectiveMode === 'neighborhoods'
+          ? displayedNeighborhoods.map((hood, idx) => {
+              const isSelected = activeNeighborhood === hood.neighborhood;
+              const scoreText =
+                hood.avgCompound > 0
+                  ? `+${hood.avgCompound.toFixed(3)}`
+                  : hood.avgCompound.toFixed(3);
+              const scoreClass =
+                hood.avgCompound > thresholds.positive
+                  ? 'text-[#15803D]'
+                  : hood.avgCompound < thresholds.negative
+                  ? 'text-[#BE123C]'
+                  : 'text-[#14231F]';
+
+              return (
+                <div
+                  key={hood.neighborhood}
+                  onClick={() => onSelectNeighborhood(isSelected ? '' : hood.neighborhood)}
+                  className={`p-4 space-y-2 cursor-pointer ${
+                    isSelected ? 'bg-[#EBF3F0]' : 'bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-[11px] text-[#64726D] mr-1.5">#{idx + 1}</span>
+                      <span className="text-sm font-semibold text-[#14231F]">{hood.neighborhood}</span>
+                      <p className="text-xs text-[#64726D] mt-0.5">
+                        {hood.listingCount} {hood.listingCount === 1 ? 'listing' : 'listings'} · {hood.reviewCount} rev
+                        {hood.avgPrice !== null ? ` · $${hood.avgPrice}/nt` : ''}
+                      </p>
+                    </div>
+                    <span className={`font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
+                      {scoreText}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                    <span className="text-[11px] font-mono text-[#64726D]">
+                      {hood.positivePct}% pos
+                      {hood.avgRating !== null ? ` · ${hood.avgRating.toFixed(2)}★` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onCompareNeighborhood(hood.neighborhood)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#E2E6E3] text-xs font-medium text-[#475550] hover:text-[#1E5B4C] cursor-pointer"
+                    >
+                      <GitCompare className="w-3.5 h-3.5" />
+                      Compare
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          : displayedListings.map((listing, idx) => {
+              const isSelected = activeListingId === listing.listingId;
+              const scoreText =
+                listing.avgCompound > 0
+                  ? `+${listing.avgCompound.toFixed(3)}`
+                  : listing.avgCompound.toFixed(3);
+              const scoreClass =
+                listing.avgCompound > thresholds.positive
+                  ? 'text-[#15803D]'
+                  : listing.avgCompound < thresholds.negative
+                  ? 'text-[#BE123C]'
+                  : 'text-[#14231F]';
+
+              return (
+                <div
+                  key={listing.listingId}
+                  onClick={() => onSelectListing(isSelected ? '' : listing.listingId)}
+                  className={`p-4 space-y-2.5 cursor-pointer ${
+                    isSelected ? 'bg-[#EBF3F0]' : 'bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#14231F] leading-snug">
+                        <span className="font-mono text-xs text-[#64726D] mr-1.5">#{idx + 1}</span>
+                        {listing.title}
+                      </p>
+                      <p className="text-xs text-[#64726D] mt-0.5">
+                        {[
+                          listing.neighborhood,
+                          listing.nightlyPrice ? `$${listing.nightlyPrice}/nt` : null,
+                          `${listing.reviewCount} rev`,
+                          listing.avgRating !== null ? `${listing.avgRating.toFixed(2)}★` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className={`font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
+                        {scoreText}
+                      </span>
+                      <p className="text-[11px] font-mono text-[#64726D]">{listing.positivePct}% pos</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {onTogglePinListing && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinListing(listing.listingId)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                          pinnedListingIds.includes(listing.listingId)
+                            ? 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
+                            : 'bg-white border-[#E2E6E3] text-[#475550]'
+                        }`}
+                      >
+                        <Pin className="w-3 h-3" />
+                        {pinnedListingIds.includes(listing.listingId) ? 'Pinned' : 'Pin'}
+                      </button>
+                    )}
+                    {onOpenDetail && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(listing.listingId)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#E2E6E3] bg-white text-[11px] font-medium text-[#475550] cursor-pointer"
+                      >
+                        <PanelRightOpen className="w-3 h-3" />
+                        Details
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenScorecard(listing.listingId)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#E2E6E3] bg-white text-[11px] font-medium text-[#475550] cursor-pointer"
+                    >
+                      <ClipboardCheck className="w-3 h-3" />
+                      Scorecard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCompareListing(listing.listingId)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#E2E6E3] bg-white text-[11px] font-medium text-[#475550] cursor-pointer"
+                    >
+                      <GitCompare className="w-3 h-3" />
+                      Compare
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+      </div>
+
+      {/* Desktop table layout */}
+      <div className="hidden md:block overflow-x-auto">
         {effectiveMode === 'neighborhoods' ? (
           <table className="w-full text-left border-collapse">
             <thead>

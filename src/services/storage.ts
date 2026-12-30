@@ -1,12 +1,14 @@
 import {
   AlertRule,
   AnalysisSnapshot,
+  AutoTriageRule,
   ClusterStatusEntry,
   CustomLexiconMap,
   CustomReplyTemplate,
   DensityMode,
   InterventionEntry,
   ListingGoals,
+  OverviewMode,
   OverviewSectionVisibility,
   RawReviewRecord,
   ReviewAnnotation,
@@ -15,6 +17,7 @@ import {
   SavedCustomDataset,
   SavedQueryPreset,
   SentimentThresholds,
+  SopChecklistItem,
   ThemeMode,
   TopicDefinition,
   WorkspaceBackupPayload,
@@ -45,7 +48,66 @@ const KEYS = {
   INTERVENTIONS: 'seattle_stays_interventions_v1',
   SAVED_QUERIES: 'seattle_stays_saved_queries_v1',
   THEME_MODE: 'seattle_stays_theme_mode_v1',
+  OVERVIEW_MODE: 'seattle_stays_overview_mode_v1',
+  AUTO_TRIAGE_RULES: 'seattle_stays_auto_triage_rules_v1',
+  SOP_ITEMS: 'seattle_stays_sop_items_v1',
+  SLA_TARGET_DAYS: 'seattle_stays_sla_target_days_v1',
 };
+
+export const DEFAULT_AUTO_TRIAGE_RULES: AutoTriageRule[] = [
+  {
+    id: 'atr-negative-followup',
+    name: 'Flag negative sentiment for Follow-up',
+    enabled: true,
+    maxCompound: -0.2,
+    actionTag: 'Follow-up',
+    actionStar: false,
+    actionStatus: 'open',
+  },
+  {
+    id: 'atr-low-star-star',
+    name: 'Star & escalate ≤3★ reviews',
+    enabled: true,
+    maxRating: 3,
+    actionTag: 'Follow-up',
+    actionStar: true,
+    actionStatus: 'working',
+  },
+  {
+    id: 'atr-noise-watch',
+    name: 'Escalate negative noise mentions',
+    enabled: true,
+    maxCompound: 0.1,
+    topicKey: 'noise',
+    actionTag: 'Follow-up',
+    actionStar: false,
+    actionStatus: 'open',
+  },
+];
+
+export const DEFAULT_SOP_ITEMS: SopChecklistItem[] = [
+  {
+    id: 'sop-clean-check',
+    title: 'Photo-verify bathroom grout, shower glass & fresh linen crispness',
+    topicLabel: 'Cleanliness',
+    frequency: 'Every turnover',
+    completed: false,
+  },
+  {
+    id: 'sop-noise-pack',
+    title: 'Test white-noise machine & verify bedroom window seals',
+    topicLabel: 'Noise',
+    frequency: 'Weekly',
+    completed: false,
+  },
+  {
+    id: 'sop-lock-battery',
+    title: 'Check smart-lock battery >40% & confirm check-in code message sent',
+    topicLabel: 'Check-in',
+    frequency: 'Every turnover',
+    completed: false,
+  },
+];
 
 export const DEFAULT_SAVED_QUERIES: SavedQueryPreset[] = [
   { id: 'q-noise', label: 'Noise w/o quiet', query: 'noise AND NOT quiet' },
@@ -329,6 +391,21 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
         ? parsed.savedQueries
         : DEFAULT_SAVED_QUERIES,
     themeMode: parsed.themeMode === 'dark' ? 'dark' : 'light',
+    overviewMode:
+      parsed.overviewMode === 'executive' ||
+      parsed.overviewMode === 'ops' ||
+      parsed.overviewMode === 'pricing' ||
+      parsed.overviewMode === 'all'
+        ? parsed.overviewMode
+        : 'all',
+    autoTriageRules: Array.isArray(parsed.autoTriageRules)
+      ? parsed.autoTriageRules
+      : DEFAULT_AUTO_TRIAGE_RULES,
+    sopItems: Array.isArray(parsed.sopItems) ? parsed.sopItems : DEFAULT_SOP_ITEMS,
+    slaTargetDays:
+      typeof parsed.slaTargetDays === 'number' && parsed.slaTargetDays >= 1
+        ? parsed.slaTargetDays
+        : 3,
   };
 }
 
@@ -493,6 +570,44 @@ export function loadThemeMode(): ThemeMode {
 
 export function saveThemeMode(mode: ThemeMode): void {
   safeWrite(KEYS.THEME_MODE, mode);
+}
+
+export function loadOverviewMode(): OverviewMode {
+  const val = safeRead<OverviewMode>(KEYS.OVERVIEW_MODE, 'all');
+  return val === 'executive' || val === 'ops' || val === 'pricing' || val === 'all' ? val : 'all';
+}
+
+export function saveOverviewMode(mode: OverviewMode): void {
+  safeWrite(KEYS.OVERVIEW_MODE, mode);
+}
+
+export function loadAutoTriageRules(): AutoTriageRule[] {
+  const data = safeRead<AutoTriageRule[] | null>(KEYS.AUTO_TRIAGE_RULES, null);
+  if (Array.isArray(data)) return data.filter((r) => r && r.id && r.name);
+  return DEFAULT_AUTO_TRIAGE_RULES;
+}
+
+export function saveAutoTriageRules(rules: AutoTriageRule[]): void {
+  safeWrite(KEYS.AUTO_TRIAGE_RULES, rules);
+}
+
+export function loadSopItems(): SopChecklistItem[] {
+  const data = safeRead<SopChecklistItem[] | null>(KEYS.SOP_ITEMS, null);
+  if (Array.isArray(data)) return data.filter((i) => i && i.id && i.title);
+  return DEFAULT_SOP_ITEMS;
+}
+
+export function saveSopItems(items: SopChecklistItem[]): void {
+  safeWrite(KEYS.SOP_ITEMS, items);
+}
+
+export function loadSlaTargetDays(): number {
+  const val = safeRead<number>(KEYS.SLA_TARGET_DAYS, 3);
+  return typeof val === 'number' && val >= 1 && val <= 30 ? val : 3;
+}
+
+export function saveSlaTargetDays(days: number): void {
+  safeWrite(KEYS.SLA_TARGET_DAYS, days);
 }
 
 export function clearAllLocalData(): void {

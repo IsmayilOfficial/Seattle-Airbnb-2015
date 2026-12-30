@@ -55,6 +55,8 @@ interface ActionQueueProps {
   listingTitleMap: Record<string, string>;
   topicDefinitions: TopicDefinition[];
   customTemplates: CustomReplyTemplate[];
+  slaTargetDays?: number;
+  onChangeSlaTargetDays?: (days: number) => void;
   onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
   onOpenTemplates: () => void;
   onJumpToReviews: (listingId?: string) => void;
@@ -67,11 +69,14 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   listingTitleMap,
   topicDefinitions,
   customTemplates,
+  slaTargetDays = 3,
+  onChangeSlaTargetDays,
   onUpdateAnnotation,
   onOpenTemplates,
   onJumpToReviews,
 }) => {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('open');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [draggedId, setDraggedId] = useState<string | number | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TriageWorkflowStatus | null>(null);
@@ -83,8 +88,8 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   const [copiedId, setCopiedId] = useState<string | number | null>(null);
 
   const slaSummary = useMemo(
-    () => computeResponseSlaMetrics(reviews, annotations, 3),
-    [reviews, annotations]
+    () => computeResponseSlaMetrics(reviews, annotations, slaTargetDays),
+    [reviews, annotations, slaTargetDays]
   );
 
   const topicLabelMap = useMemo(() => {
@@ -162,19 +167,31 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   );
 
   const visibleItems = useMemo(() => {
+    let base: QueueItem[];
     switch (queueFilter) {
       case 'followup':
-        return allItems.filter((i) => i.isFollowUp && !i.isResolved);
+        base = allItems.filter((i) => i.isFollowUp && !i.isResolved);
+        break;
       case 'starred':
-        return allItems.filter((i) => i.isStarred);
+        base = allItems.filter((i) => i.isStarred);
+        break;
       case 'mismatches':
-        return allItems.filter((i) => i.isMismatch);
+        base = allItems.filter((i) => i.isMismatch);
+        break;
       case 'resolved':
-        return allItems.filter((i) => i.isResolved);
+        base = allItems.filter((i) => i.isResolved);
+        break;
       default:
-        return allItems.filter((i) => !i.isResolved);
+        base = allItems.filter((i) => !i.isResolved);
+        break;
     }
-  }, [allItems, queueFilter]);
+    if (overdueOnly) {
+      return base.filter(
+        (i) => !i.isResolved && !i.repliedAt && i.agingDays !== null && i.agingDays > slaTargetDays
+      );
+    }
+    return base;
+  }, [allItems, queueFilter, overdueOnly, slaTargetDays]);
 
   const getDraftForItem = (item: QueueItem): string => {
     const key = String(item.review.id);
@@ -340,6 +357,61 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         </div>
       </div>
 
+      {/* Due-today follow-up digest banner */}
+      <div
+        className={`px-6 py-3 border-b border-[#E2E6E3] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+          slaSummary.overdueCount > 0
+            ? 'bg-[#FFF1F2] text-[#9F1239]'
+            : counts.followup > 0
+            ? 'bg-[#FFFBEB] text-[#92400E]'
+            : 'bg-[#ECFDF3] text-[#15803D]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Clock className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            <strong className="font-semibold">Due-today digest:</strong>{' '}
+            {slaSummary.overdueCount > 0
+              ? `${slaSummary.overdueCount} pending item${slaSummary.overdueCount === 1 ? '' : 's'} exceeded your ${slaTargetDays}-day reply SLA`
+              : `No overdue replies past your ${slaTargetDays}-day target`}
+            {' · '}
+            {counts.followup} open Follow-up{counts.followup === 1 ? '' : 's'} · {slaSummary.byStatus.working} in progress.
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {slaSummary.overdueCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('list');
+                setQueueFilter('open');
+                setOverdueOnly((v) => !v);
+              }}
+              className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                overdueOnly
+                  ? 'bg-[#BE123C] border-[#BE123C] text-white'
+                  : 'bg-white border-[#FECDD3] text-[#BE123C] hover:bg-[#FFF5F6]'
+              }`}
+            >
+              {overdueOnly ? 'Show all open' : `Filter overdue (${slaSummary.overdueCount})`}
+            </button>
+          )}
+          {counts.followup > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('list');
+                setOverdueOnly(false);
+                setQueueFilter('followup');
+              }}
+              className="px-2.5 py-1 rounded-md border border-[#E2E6E3] bg-white hover:border-[#1E5B4C] text-[11px] font-medium text-[#14231F] cursor-pointer"
+            >
+              Focus Follow-ups ({counts.followup})
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Response SLA KPI strip */}
       <div className="px-6 py-3.5 border-b border-[#E2E6E3] bg-[#F6F7F5] grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
@@ -352,9 +424,25 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
           </p>
         </div>
         <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
-            3-day reply SLA
-          </p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
+              {slaTargetDays}-day reply SLA
+            </p>
+            {onChangeSlaTargetDays && (
+              <select
+                aria-label="Reply SLA target days"
+                value={slaTargetDays}
+                onChange={(e) => onChangeSlaTargetDays(Number(e.target.value))}
+                className="text-[10px] font-mono bg-[#F6F7F5] border border-[#E2E6E3] rounded px-1 py-0.5 text-[#14231F] cursor-pointer"
+              >
+                {[1, 2, 3, 5, 7, 14].map((d) => (
+                  <option key={d} value={d}>
+                    Target: {d}d
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <p
             className={`font-mono text-lg font-semibold mt-0.5 tabular-nums ${
               slaSummary.onTimePct === null
@@ -377,7 +465,7 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         </div>
         <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
-            Overdue (&gt;3d)
+            Overdue (&gt;{slaTargetDays}d)
           </p>
           <p
             className={`font-mono text-lg font-semibold mt-0.5 tabular-nums ${
@@ -394,12 +482,15 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           {viewMode === 'list' &&
             filterButtons.map((btn) => {
-              const active = queueFilter === btn.key;
+              const active = queueFilter === btn.key && !overdueOnly;
               return (
                 <button
                   key={btn.key}
                   type="button"
-                  onClick={() => setQueueFilter(btn.key)}
+                  onClick={() => {
+                    setOverdueOnly(false);
+                    setQueueFilter(btn.key);
+                  }}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
                     active
                       ? 'bg-[#1E5B4C] border-[#1E5B4C] text-white'
@@ -663,18 +754,18 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
                           {item.agingDays !== null && (
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-mono font-semibold ${
-                                item.agingDays >= 7
+                                item.agingDays > slaTargetDays * 2
                                   ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
-                                  : item.agingDays >= 3
+                                  : item.agingDays > slaTargetDays
                                   ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
                                   : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#64726D]'
                               }`}
-                              title="Elapsed time since follow-up was flagged or reviewed"
+                              title={`Elapsed time since follow-up was flagged (SLA target: ${slaTargetDays}d)`}
                             >
                               <Clock className="w-3 h-3" />
                               {item.agingDays === 0
                                 ? 'Today'
-                                : item.agingDays >= 7
+                                : item.agingDays > slaTargetDays
                                 ? `${item.agingDays}d overdue`
                                 : `${item.agingDays}d open`}
                             </span>

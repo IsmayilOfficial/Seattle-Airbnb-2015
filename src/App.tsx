@@ -3,6 +3,7 @@ import {
   ActiveFilters,
   AlertRule,
   AnalysisSnapshot,
+  AutoTriageRule,
   ClusterStatus,
   ClusterStatusEntry,
   ComplaintCluster,
@@ -15,6 +16,7 @@ import {
   ListingGoals,
   ListingMeta,
   NearDuplicateGroup,
+  OverviewMode,
   OverviewSectionVisibility,
   PersonaPresetKey,
   RawReviewRecord,
@@ -26,6 +28,7 @@ import {
   SavedQueryPreset,
   SentimentCategory,
   SentimentThresholds,
+  SopChecklistItem,
   TabKey,
   ThemeMode,
   TopicDefinition,
@@ -70,6 +73,7 @@ import {
   buildWorkspaceBackup,
   clearAllLocalData,
   DEFAULT_ALERT_RULES,
+  DEFAULT_AUTO_TRIAGE_RULES,
   DEFAULT_COLLAPSED_GROUPS,
   DEFAULT_INTERVENTIONS,
   DEFAULT_LISTING_GOALS,
@@ -77,9 +81,11 @@ import {
   DEFAULT_REPLY_TEMPLATES,
   DEFAULT_REVIEW_TAGS,
   DEFAULT_SAVED_QUERIES,
+  DEFAULT_SOP_ITEMS,
   loadAddedReviewsByDataset,
   loadAlertRules,
   loadAnnotationsByDataset,
+  loadAutoTriageRules,
   loadBookmarks,
   loadClusterStatusesByDataset,
   loadCollapsedGroups,
@@ -91,10 +97,13 @@ import {
   loadFieldOverridesByDataset,
   loadInterventions,
   loadListingGoals,
+  loadOverviewMode,
   loadOverviewSections,
   loadReplyTemplates,
   loadSavedQueries,
+  loadSlaTargetDays,
   loadSnapshots,
+  loadSopItems,
   loadSuppressedDuplicatesByDataset,
   loadThemeMode,
   loadThresholds,
@@ -102,6 +111,7 @@ import {
   saveAddedReviewsByDataset,
   saveAlertRules,
   saveAnnotationsByDataset,
+  saveAutoTriageRules,
   saveBookmarks,
   saveClusterStatusesByDataset,
   saveCollapsedGroups,
@@ -113,10 +123,13 @@ import {
   saveFieldOverridesByDataset,
   saveInterventions,
   saveListingGoals,
+  saveOverviewMode,
   saveOverviewSections,
   saveReplyTemplates,
   saveSavedQueries,
+  saveSlaTargetDays,
   saveSnapshots,
+  saveSopItems,
   saveSuppressedDuplicatesByDataset,
   saveThemeMode,
   saveThresholds,
@@ -202,7 +215,19 @@ import { SeasonalityHeatmap } from './components/SeasonalityHeatmap';
 import { ActivityTimelineChart } from './components/ActivityTimelineChart';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { QuickSliceBar } from './components/QuickSliceBar';
+import { OverviewModeBar } from './components/OverviewModeBar';
+import { RevenueRiskPanel } from './components/RevenueRiskPanel';
+import { TopicVelocityPanel } from './components/TopicVelocityPanel';
+import { NeighborhoodGapBenchmarker } from './components/NeighborhoodGapBenchmarker';
+import { TurnoverSopPanel } from './components/TurnoverSopPanel';
+import { AutoTriagePanel } from './components/AutoTriagePanel';
 import { computePricingElasticity } from './services/portfolioEngine';
+import {
+  computeNeighborhoodGaps,
+  computeRevenueRisk,
+  computeTopicVelocity,
+  matchReviewsForAutoTriage,
+} from './services/revenueOpsEngine';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -329,6 +354,12 @@ export function App() {
     loadSavedQueries()
   );
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [overviewMode, setOverviewMode] = useState<OverviewMode>(() => loadOverviewMode());
+  const [autoTriageRules, setAutoTriageRules] = useState<AutoTriageRule[]>(() =>
+    loadAutoTriageRules()
+  );
+  const [sopItems, setSopItems] = useState<SopChecklistItem[]>(() => loadSopItems());
+  const [slaTargetDays, setSlaTargetDays] = useState<number>(() => loadSlaTargetDays());
   const [pinnedListingIds, setPinnedListingIds] = useState<string[]>([]);
   const [detailListingId, setDetailListingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastPayload | null>(null);
@@ -483,6 +514,22 @@ export function App() {
       document.documentElement.classList.toggle('dark', themeMode === 'dark');
     }
   }, [themeMode]);
+
+  useEffect(() => {
+    saveOverviewMode(overviewMode);
+  }, [overviewMode]);
+
+  useEffect(() => {
+    saveAutoTriageRules(autoTriageRules);
+  }, [autoTriageRules]);
+
+  useEffect(() => {
+    saveSopItems(sopItems);
+  }, [sopItems]);
+
+  useEffect(() => {
+    saveSlaTargetDays(slaTargetDays);
+  }, [slaTargetDays]);
 
   // Sync URL query params gently with active view & filters
   useEffect(() => {
@@ -859,6 +906,21 @@ export function App() {
   const pricingElasticity = useMemo(
     () => computePricingElasticity(allListings, thresholds),
     [allListings, thresholds]
+  );
+
+  const revenueRiskSummary = useMemo(
+    () => computeRevenueRisk(allListings, thresholds),
+    [allListings, thresholds]
+  );
+
+  const topicVelocityItems = useMemo(
+    () => computeTopicVelocity(filteredReviews, topicDefinitions),
+    [filteredReviews, topicDefinitions]
+  );
+
+  const neighborhoodGapSummary = useMemo(
+    () => computeNeighborhoodGaps(allNeighborhoods, topicDefinitions),
+    [allNeighborhoods, topicDefinitions]
   );
 
   const recentCutoffDate = useMemo(() => {
@@ -1272,6 +1334,10 @@ export function App() {
     setInterventions(DEFAULT_INTERVENTIONS);
     setSavedQueries(DEFAULT_SAVED_QUERIES);
     setThemeMode('light');
+    setOverviewMode('all');
+    setAutoTriageRules(DEFAULT_AUTO_TRIAGE_RULES);
+    setSopItems(DEFAULT_SOP_ITEMS);
+    setSlaTargetDays(3);
     setPinnedListingIds([]);
     setUndoPast([]);
     setUndoFuture([]);
@@ -1305,6 +1371,10 @@ export function App() {
         interventions,
         savedQueries,
         themeMode,
+        overviewMode,
+        autoTriageRules,
+        sopItems,
+        slaTargetDays,
       }),
     [
       thresholds,
@@ -1329,6 +1399,10 @@ export function App() {
       interventions,
       savedQueries,
       themeMode,
+      overviewMode,
+      autoTriageRules,
+      sopItems,
+      slaTargetDays,
     ]
   );
 
@@ -1363,6 +1437,10 @@ export function App() {
     if (payload.interventions) setInterventions(payload.interventions);
     if (payload.savedQueries) setSavedQueries(payload.savedQueries);
     if (payload.themeMode) setThemeMode(payload.themeMode);
+    if (payload.overviewMode) setOverviewMode(payload.overviewMode);
+    if (payload.autoTriageRules) setAutoTriageRules(payload.autoTriageRules);
+    if (payload.sopItems) setSopItems(payload.sopItems);
+    if (typeof payload.slaTargetDays === 'number') setSlaTargetDays(payload.slaTargetDays);
     setFilters(EMPTY_FILTERS);
     showToast('Restored workspace backup');
   }, [showToast]);
@@ -1979,6 +2057,93 @@ export function App() {
     setActiveTab('reviews');
   }, []);
 
+  const handleRunAutoTriage = useCallback(() => {
+    const matched = matchReviewsForAutoTriage(datasetReviews, autoTriageRules, activeAnnotations);
+    if (matched.length === 0) return;
+    pushUndoSnapshot();
+    const today = new Date().toISOString().slice(0, 10);
+    setAnnotationsByDataset((prev) => {
+      const dsMap = { ...(prev[activeDatasetId] ?? {}) };
+      for (const { review, rule } of matched) {
+        const key = String(review.id);
+        const existing = dsMap[key] ?? {};
+        const tagSet = new Set(existing.tags ?? []);
+        if (rule.actionTag) {
+          tagSet.add(rule.actionTag);
+          if (rule.actionTag === 'Follow-up') tagSet.delete('Resolved');
+        }
+        const nextTags = Array.from(tagSet);
+        const followUpSince =
+          nextTags.includes('Follow-up') && !existing.followUpSince
+            ? today
+            : existing.followUpSince;
+        dsMap[key] = {
+          ...existing,
+          tags: nextTags,
+          starred: rule.actionStar ? true : existing.starred,
+          workflowStatus: rule.actionStatus,
+          followUpSince,
+        };
+      }
+      return { ...prev, [activeDatasetId]: dsMap };
+    });
+    showToast(`Auto-triaged ${matched.length} review${matched.length === 1 ? '' : 's'}`, {
+      actionLabel: 'Undo',
+      onAction: () => document.dispatchEvent(new CustomEvent('seattle-stays-undo')),
+    });
+  }, [datasetReviews, autoTriageRules, activeAnnotations, activeDatasetId, pushUndoSnapshot, showToast]);
+
+  const handleToggleSopItem = useCallback((id: string) => {
+    setSopItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, completed: !item.completed } : item))
+    );
+  }, []);
+
+  const handleAddSopItem = useCallback(
+    (item: Omit<SopChecklistItem, 'id' | 'completed'>) => {
+      const next: SopChecklistItem = {
+        ...item,
+        id: `sop-${Date.now()}`,
+        completed: false,
+      };
+      setSopItems((prev) => [next, ...prev]);
+      showToast(`Added SOP check: ${next.title}`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteSopItem = useCallback(
+    (id: string) => {
+      setSopItems((prev) => prev.filter((item) => item.id !== id));
+      showToast('Removed SOP check', { tone: 'info' });
+    },
+    [showToast]
+  );
+
+  const handleSyncSopFromClusters = useCallback(() => {
+    const existingClusterIds = new Set(
+      sopItems.map((i) => i.sourceClusterId).filter((id): id is string => Boolean(id))
+    );
+    const additions: SopChecklistItem[] = [];
+    for (const cluster of complaintClusters.slice(0, 5)) {
+      if (existingClusterIds.has(cluster.id)) continue;
+      additions.push({
+        id: `sop-${cluster.id}-${Date.now()}`,
+        title: `Audit & resolve "${cluster.phrase}" feedback (${cluster.count} mentions)`,
+        topicLabel: cluster.label,
+        frequency: 'Every turnover',
+        completed: false,
+        sourceClusterId: cluster.id,
+      });
+    }
+    if (additions.length === 0) {
+      showToast('All active complaint clusters already have SOP checks', { tone: 'info' });
+      return;
+    }
+    setSopItems((prev) => [...additions, ...prev]);
+    showToast(`Added ${additions.length} SOP check${additions.length === 1 ? '' : 's'} from clusters`);
+  }, [complaintClusters, sopItems, showToast]);
+
   const handleToggleGroup = useCallback((groupId: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   }, []);
@@ -1992,6 +2157,10 @@ export function App() {
       dataAndListings: collapsed,
     });
   }, []);
+
+  const showExecSection = overviewMode === 'all' || overviewMode === 'executive';
+  const showOpsSection = overviewMode === 'all' || overviewMode === 'ops';
+  const showPricingSection = overviewMode === 'all' || overviewMode === 'pricing';
 
   const sectionGap = density === 'compact' ? 'space-y-4' : 'space-y-6';
   const mainPad = density === 'compact' ? 'py-5' : 'py-7';
@@ -2105,13 +2274,15 @@ export function App() {
               </div>
             </div>
 
+            <OverviewModeBar mode={overviewMode} onChangeMode={setOverviewMode} />
+
             <QuickSliceBar
               activePreset={activePersonaPreset}
               onSelectPreset={handleSelectPersonaPreset}
               counts={quickSliceCounts}
             />
 
-            {overviewSections.executiveTakeaway && (
+            {showExecSection && overviewSections.executiveTakeaway && (
               <ExecutiveTakeawayBanner
                 takeaway={executiveTakeaway}
                 onJumpToReviews={() => setActiveTab('reviews')}
@@ -2119,17 +2290,19 @@ export function App() {
               />
             )}
 
-            <WatchlistAlertsPanel
-              rules={alertRules}
-              triggeredAlerts={triggeredAlerts}
-              onChangeRules={(next) => {
-                pushUndoSnapshot();
-                setAlertRules(next);
-              }}
-              onInspectAlert={handleInspectAlert}
-            />
+            {(showExecSection || showOpsSection) && (
+              <WatchlistAlertsPanel
+                rules={alertRules}
+                triggeredAlerts={triggeredAlerts}
+                onChangeRules={(next) => {
+                  pushUndoSnapshot();
+                  setAlertRules(next);
+                }}
+                onInspectAlert={handleInspectAlert}
+              />
+            )}
 
-            {overviewSections.metrics && (
+            {showExecSection && overviewSections.metrics && (
               <OverviewMetrics
                 overview={overview}
                 thresholds={thresholds}
@@ -2137,7 +2310,14 @@ export function App() {
               />
             )}
 
-            {overviewSections.distribution && (
+            {showExecSection && (
+              <RevenueRiskPanel
+                summary={revenueRiskSummary}
+                onInspectListing={(id) => setDetailListingId(id)}
+              />
+            )}
+
+            {showExecSection && overviewSections.distribution && (
               <ChartsRow
                 overview={overview}
                 histogramBins={histogramBins}
@@ -2153,7 +2333,8 @@ export function App() {
             )}
 
             {/* Interactive Seattle Map + Star Rating Distribution */}
-            {overviewSections.mapAndRatings &&
+            {showExecSection &&
+              overviewSections.mapAndRatings &&
               (activeDatasetId === 'seattle_airbnb' ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
                   <div className="lg:col-span-7 flex flex-col">
@@ -2184,305 +2365,356 @@ export function App() {
                 />
               ))}
 
-            <CollapsibleGroup
-              id="trends"
-              title="Trends, trajectories & momentum"
-              subtitle="Monthly volume & sentiment with 3-mo MA, neighborhood sparklines, H1/H2 comparison, and seasonality"
-              summary={`${monthlyTrends.length} months · ${neighborhoodSparklines.length} neighborhoods`}
-              collapsed={Boolean(collapsedGroups.trends)}
-              onToggle={handleToggleGroup}
-            >
-              {overviewSections.trends && (
-                <TrendChart
-                  points={monthlyTrends}
+            {showOpsSection && (
+              <AutoTriagePanel
+                rules={autoTriageRules}
+                reviews={datasetReviews}
+                annotations={activeAnnotations}
+                topicDefinitions={topicDefinitions}
+                customTags={customTags}
+                onChangeRules={setAutoTriageRules}
+                onRunAutoTriage={handleRunAutoTriage}
+              />
+            )}
+
+            {showOpsSection && (
+              <TurnoverSopPanel
+                items={sopItems}
+                clusters={complaintClusters}
+                onToggleItem={handleToggleSopItem}
+                onAddItem={handleAddSopItem}
+                onDeleteItem={handleDeleteSopItem}
+                onSyncFromClusters={handleSyncSopFromClusters}
+              />
+            )}
+
+            {(showExecSection || showOpsSection) && (
+              <CollapsibleGroup
+                id="trends"
+                title="Trends, trajectories & momentum"
+                subtitle="Monthly volume & sentiment with 3-mo MA, neighborhood sparklines, H1/H2 comparison, and seasonality"
+                summary={`${monthlyTrends.length} months · ${neighborhoodSparklines.length} neighborhoods`}
+                collapsed={Boolean(collapsedGroups.trends)}
+                onToggle={handleToggleGroup}
+              >
+                {overviewSections.trends && (
+                  <TrendChart
+                    points={monthlyTrends}
+                    thresholds={thresholds}
+                    activeMonth={filters.month}
+                    onSelectMonth={(month) => handleUpdateFilters({ month })}
+                  />
+                )}
+
+                {overviewSections.sparklines && neighborhoodSparklines.length > 0 && (
+                  <NeighborhoodSparklines
+                    items={neighborhoodSparklines}
+                    activeNeighborhood={filters.neighborhood}
+                    onSelectNeighborhood={(neighborhood) =>
+                      handleUpdateFilters({ neighborhood })
+                    }
+                  />
+                )}
+
+                {momentumPoints.length > 0 && (
+                  <MomentumMatrix
+                    points={momentumPoints}
+                    thresholds={thresholds}
+                    onSelectListing={(id) => setDetailListingId(id)}
+                  />
+                )}
+
+                <InterventionTracker
+                  interventions={interventions}
+                  listings={allListings}
+                  reviews={datasetReviews}
                   thresholds={thresholds}
-                  activeMonth={filters.month}
+                  onAddIntervention={handleAddIntervention}
+                  onDeleteIntervention={handleDeleteIntervention}
+                />
+
+                {overviewSections.periodCompare && (
+                  <PeriodComparison
+                    comparison={periodComparison}
+                    dateFrom={filters.dateFrom}
+                    dateTo={filters.dateTo}
+                    onChangeDateRange={(dateFrom, dateTo) =>
+                      handleUpdateFilters({ dateFrom, dateTo })
+                    }
+                  />
+                )}
+
+                {overviewSections.seasonality && (
+                  <SeasonalityChart
+                    seasons={seasonalData.seasons}
+                    weekdays={seasonalData.weekdays}
+                    thresholds={thresholds}
+                  />
+                )}
+
+                <ActivityTimelineChart
+                  reviews={filteredReviews}
+                  interventions={interventions}
                   onSelectMonth={(month) => handleUpdateFilters({ month })}
                 />
-              )}
 
-              {overviewSections.sparklines && neighborhoodSparklines.length > 0 && (
-                <NeighborhoodSparklines
-                  items={neighborhoodSparklines}
-                  activeNeighborhood={filters.neighborhood}
-                  onSelectNeighborhood={(neighborhood) =>
-                    handleUpdateFilters({ neighborhood })
-                  }
-                />
-              )}
-
-              {momentumPoints.length > 0 && (
-                <MomentumMatrix
-                  points={momentumPoints}
+                <SeasonalityHeatmap
+                  reviews={filteredReviews}
                   thresholds={thresholds}
-                  onSelectListing={(id) => setDetailListingId(id)}
+                  onSelectMonth={(month) => handleUpdateFilters({ month })}
                 />
-              )}
 
-              <InterventionTracker
-                interventions={interventions}
-                listings={allListings}
-                reviews={datasetReviews}
-                thresholds={thresholds}
-                onAddIntervention={handleAddIntervention}
-                onDeleteIntervention={handleDeleteIntervention}
-              />
-
-              {overviewSections.periodCompare && (
-                <PeriodComparison
-                  comparison={periodComparison}
-                  dateFrom={filters.dateFrom}
-                  dateTo={filters.dateTo}
-                  onChangeDateRange={(dateFrom, dateTo) =>
-                    handleUpdateFilters({ dateFrom, dateTo })
-                  }
+                <NeighborhoodRadarChart
+                  neighborhoods={allNeighborhoods}
+                  topicDefinitions={topicDefinitions}
                 />
-              )}
+              </CollapsibleGroup>
+            )}
 
-              {overviewSections.seasonality && (
-                <SeasonalityChart
-                  seasons={seasonalData.seasons}
-                  weekdays={seasonalData.weekdays}
-                  thresholds={thresholds}
-                />
-              )}
-
-              <ActivityTimelineChart
-                reviews={filteredReviews}
-                interventions={interventions}
-                onSelectMonth={(month) => handleUpdateFilters({ month })}
-              />
-
-              <SeasonalityHeatmap
-                reviews={filteredReviews}
-                thresholds={thresholds}
-                onSelectMonth={(month) => handleUpdateFilters({ month })}
-              />
-
-              <NeighborhoodRadarChart
-                neighborhoods={allNeighborhoods}
-                topicDefinitions={topicDefinitions}
-              />
-            </CollapsibleGroup>
-
-            <CollapsibleGroup
-              id="drivers"
-              title="Drivers, review length & statistical rigor"
-              subtitle="Term/topic lift impact, quartile distribution, and word-count correlation scatter"
-              summary={
-                lengthCorrelation.pearsonR !== null
-                  ? `Length r = ${lengthCorrelation.pearsonR.toFixed(2)} · Median ${summaryStats.median.toFixed(2)}`
-                  : `Median ${summaryStats.median.toFixed(2)}`
-              }
-              collapsed={Boolean(collapsedGroups.drivers)}
-              onToggle={handleToggleGroup}
-            >
-              {overviewSections.driverLiftAndStats && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                  <div className="lg:col-span-7 flex flex-col">
-                    <DriverLiftChart
-                      drivers={driverLift}
-                      onSelectDriver={handleSelectDriver}
-                    />
+            {showExecSection && (
+              <CollapsibleGroup
+                id="drivers"
+                title="Drivers, review length & statistical rigor"
+                subtitle="Term/topic lift impact, quartile distribution, and word-count correlation scatter"
+                summary={
+                  lengthCorrelation.pearsonR !== null
+                    ? `Length r = ${lengthCorrelation.pearsonR.toFixed(2)} · Median ${summaryStats.median.toFixed(2)}`
+                    : `Median ${summaryStats.median.toFixed(2)}`
+                }
+                collapsed={Boolean(collapsedGroups.drivers)}
+                onToggle={handleToggleGroup}
+              >
+                {overviewSections.driverLiftAndStats && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                    <div className="lg:col-span-7 flex flex-col">
+                      <DriverLiftChart
+                        drivers={driverLift}
+                        onSelectDriver={handleSelectDriver}
+                      />
+                    </div>
+                    <div className="lg:col-span-5 flex flex-col">
+                      <StatsSummaryPanel stats={summaryStats} />
+                    </div>
                   </div>
-                  <div className="lg:col-span-5 flex flex-col">
-                    <StatsSummaryPanel stats={summaryStats} />
-                  </div>
-                </div>
-              )}
+                )}
 
-              <LengthScatterChart
-                data={lengthCorrelation}
-                onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-              />
-            </CollapsibleGroup>
-
-            <CollapsibleGroup
-              id="valueAndGoals"
-              title="Price value, mismatches & SLA goals"
-              subtitle="Value discovery scatter, rating mismatch detector, listing target scorecard, and room/host breakdowns"
-              summary={`${filteredMismatches.length} mismatch${filteredMismatches.length === 1 ? '' : 'es'} · ${allListings.length} listings`}
-              collapsed={Boolean(collapsedGroups.valueAndGoals)}
-              onToggle={handleToggleGroup}
-            >
-              {overviewSections.valueAndMismatches && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                  <div className="lg:col-span-7 flex flex-col">
-                    <ValueScatterChart
-                      listings={allListings}
-                      thresholds={thresholds}
-                      activeListingId={filters.listingId}
-                      onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-                    />
-                  </div>
-                  <div className="lg:col-span-5 flex flex-col">
-                    <MismatchDetector
-                      mismatches={filters.mismatchOnly ? allMismatches : filteredMismatches}
-                      listingTitleMap={listingTitleMap}
-                      activeMismatchOnly={filters.mismatchOnly}
-                      onToggleMismatchFilter={() =>
-                        handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
-                      }
-                      onSelectReviewListing={handleFilterListingReviews}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <PricingElasticityPanel summary={pricingElasticity} />
-
-              <ListingGoalsPanel
-                listings={allListings}
-                goals={listingGoals}
-                onChangeGoals={(next) => {
-                  pushUndoSnapshot();
-                  setListingGoals(next);
-                }}
-                onOpenScorecard={(id) => setScorecardListingId(id)}
-              />
-
-              {overviewSections.breakdowns && (
-                <BreakdownCharts
-                  roomTypes={roomTypeMetrics}
-                  hosts={hostMetrics}
-                  thresholds={thresholds}
+                <LengthScatterChart
+                  data={lengthCorrelation}
                   onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
                 />
-              )}
+              </CollapsibleGroup>
+            )}
 
-              {hostPortfolioRows.length > 0 && (
-                <HostPortfolioPanel
-                  rows={hostPortfolioRows}
-                  thresholds={thresholds}
-                  onFilterHost={(hostName) => {
-                    const match = allListings.find((l) => l.hostName === hostName);
-                    if (match) handleUpdateFilters({ listingId: match.listingId });
+            {(showPricingSection || showOpsSection) && (
+              <CollapsibleGroup
+                id="valueAndGoals"
+                title="Price value, mismatches & SLA goals"
+                subtitle="Value discovery scatter, rating mismatch detector, neighborhood benchmarks, listing target scorecard, and host breakdowns"
+                summary={`${filteredMismatches.length} mismatch${filteredMismatches.length === 1 ? '' : 'es'} · ${allListings.length} listings`}
+                collapsed={Boolean(collapsedGroups.valueAndGoals)}
+                onToggle={handleToggleGroup}
+              >
+                {overviewSections.valueAndMismatches && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                    <div className="lg:col-span-7 flex flex-col">
+                      <ValueScatterChart
+                        listings={allListings}
+                        thresholds={thresholds}
+                        activeListingId={filters.listingId}
+                        onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                      />
+                    </div>
+                    <div className="lg:col-span-5 flex flex-col">
+                      <MismatchDetector
+                        mismatches={filters.mismatchOnly ? allMismatches : filteredMismatches}
+                        listingTitleMap={listingTitleMap}
+                        activeMismatchOnly={filters.mismatchOnly}
+                        onToggleMismatchFilter={() =>
+                          handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
+                        }
+                        onSelectReviewListing={handleFilterListingReviews}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {showPricingSection && (
+                  <NeighborhoodGapBenchmarker
+                    cityAvgPrice={neighborhoodGapSummary.cityAvgPrice}
+                    cityAvgCompound={neighborhoodGapSummary.cityAvgCompound}
+                    rows={neighborhoodGapSummary.rows}
+                    onSelectNeighborhood={(neighborhood) =>
+                      handleUpdateFilters({ neighborhood })
+                    }
+                  />
+                )}
+
+                {showPricingSection && (
+                  <PricingElasticityPanel summary={pricingElasticity} />
+                )}
+
+                <ListingGoalsPanel
+                  listings={allListings}
+                  goals={listingGoals}
+                  onChangeGoals={(next) => {
+                    pushUndoSnapshot();
+                    setListingGoals(next);
                   }}
+                  onOpenScorecard={(id) => setScorecardListingId(id)}
                 />
-              )}
-            </CollapsibleGroup>
 
-            <CollapsibleGroup
-              id="topicsAndClusters"
-              title="Topics, complaint clusters & phrase contrast"
-              subtitle="Cross-filterable themes, auto-grouped negative clusters, topic co-occurrence, and praise vs. critique phrases"
-              summary={`${topicInsights.length} topics · ${complaintClusters.length} clusters`}
-              collapsed={Boolean(collapsedGroups.topicsAndClusters)}
-              onToggle={handleToggleGroup}
-            >
-              {overviewSections.topics && (
-                <TopicInsights
-                  topics={topicInsights}
-                  thresholds={thresholds}
-                  activeTopic={filters.topic}
-                  onSelectTopic={handleSelectTopic}
-                  onEditTopics={() => setIsTopicModalOpen(true)}
+                {overviewSections.breakdowns && (
+                  <BreakdownCharts
+                    roomTypes={roomTypeMetrics}
+                    hosts={hostMetrics}
+                    thresholds={thresholds}
+                    onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                  />
+                )}
+
+                {hostPortfolioRows.length > 0 && (
+                  <HostPortfolioPanel
+                    rows={hostPortfolioRows}
+                    thresholds={thresholds}
+                    onFilterHost={(hostName) => {
+                      const match = allListings.find((l) => l.hostName === hostName);
+                      if (match) handleUpdateFilters({ listingId: match.listingId });
+                    }}
+                  />
+                )}
+              </CollapsibleGroup>
+            )}
+
+            {showOpsSection && (
+              <CollapsibleGroup
+                id="topicsAndClusters"
+                title="Topics, velocity, complaint clusters & phrase contrast"
+                subtitle="Cross-filterable themes, fastest rising/cooling topics, auto-grouped negative clusters, and praise vs. critique phrases"
+                summary={`${topicInsights.length} topics · ${complaintClusters.length} clusters`}
+                collapsed={Boolean(collapsedGroups.topicsAndClusters)}
+                onToggle={handleToggleGroup}
+              >
+                <TopicVelocityPanel
+                  items={topicVelocityItems}
+                  onSelectTopic={(topicKey) => handleUpdateFilters({ topic: topicKey })}
                 />
-              )}
 
-              <ComplaintClusters
-                clusters={complaintClusters}
-                clusterStatuses={activeClusterStatuses}
-                onUpdateClusterStatus={handleUpdateClusterStatus}
-                onSelectCluster={handleSelectComplaintCluster}
-              />
+                {overviewSections.topics && (
+                  <TopicInsights
+                    topics={topicInsights}
+                    thresholds={thresholds}
+                    activeTopic={filters.topic}
+                    onSelectTopic={handleSelectTopic}
+                    onEditTopics={() => setIsTopicModalOpen(true)}
+                  />
+                )}
 
-              {(overviewSections.topicCoOccurrence || overviewSections.phraseContrast) && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                  {overviewSections.topicCoOccurrence && (
-                    <div
-                      className={`${
-                        overviewSections.phraseContrast ? 'lg:col-span-6' : 'lg:col-span-12'
-                      } flex flex-col`}
-                    >
-                      <TopicCoOccurrenceMatrixView
-                        matrix={topicCoOccurrence}
-                        activeTopic={filters.topic}
-                        activeTopicB={filters.topicB}
-                        onSelectPair={handleSelectCoOccurrencePair}
+                <ComplaintClusters
+                  clusters={complaintClusters}
+                  clusterStatuses={activeClusterStatuses}
+                  onUpdateClusterStatus={handleUpdateClusterStatus}
+                  onSelectCluster={handleSelectComplaintCluster}
+                />
+
+                {(overviewSections.topicCoOccurrence || overviewSections.phraseContrast) && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                    {overviewSections.topicCoOccurrence && (
+                      <div
+                        className={`${
+                          overviewSections.phraseContrast ? 'lg:col-span-6' : 'lg:col-span-12'
+                        } flex flex-col`}
+                      >
+                        <TopicCoOccurrenceMatrixView
+                          matrix={topicCoOccurrence}
+                          activeTopic={filters.topic}
+                          activeTopicB={filters.topicB}
+                          onSelectPair={handleSelectCoOccurrencePair}
+                        />
+                      </div>
+                    )}
+                    {overviewSections.phraseContrast && (
+                      <div
+                        className={`${
+                          overviewSections.topicCoOccurrence ? 'lg:col-span-6' : 'lg:col-span-12'
+                        } flex flex-col`}
+                      >
+                        <PhraseContrastChart
+                          positive={phraseContrast.positive}
+                          negative={phraseContrast.negative}
+                          activeKeyword={filters.keyword}
+                          onSelectPhrase={(keyword) => handleUpdateFilters({ keyword })}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </CollapsibleGroup>
+            )}
+
+            {(overviewMode === 'all' || showPricingSection) && (
+              <CollapsibleGroup
+                id="dataAndListings"
+                title="Listings table, keywords & dataset health"
+                subtitle="Compact rollup table, frequent phrases cloud, and duplicate/outlier health audit"
+                summary={`${allListings.length} listings · ${healthIssues.filter((i) => i.count > 0).length} audit flags`}
+                collapsed={Boolean(collapsedGroups.dataAndListings)}
+                onToggle={handleToggleGroup}
+              >
+                {overviewSections.listingsAndKeywords && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-7">
+                      <TopListings
+                        listings={allListings}
+                        neighborhoodsRollup={allNeighborhoods}
+                        thresholds={thresholds}
+                        activeListingId={filters.listingId}
+                        activeNeighborhood={filters.neighborhood}
+                        density={density}
+                        pinnedListingIds={pinnedListingIds}
+                        onTogglePinListing={handleTogglePinListing}
+                        onOpenDetail={(id) => setDetailListingId(id)}
+                        onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                        onSelectNeighborhood={(neighborhood) =>
+                          handleUpdateFilters({ neighborhood })
+                        }
+                        onCompareListing={handleCompareListing}
+                        onCompareNeighborhood={handleCompareNeighborhood}
+                        onOpenScorecard={(id) => setScorecardListingId(id)}
+                        compact
+                        onViewAll={() => setActiveTab('listings')}
                       />
                     </div>
-                  )}
-                  {overviewSections.phraseContrast && (
-                    <div
-                      className={`${
-                        overviewSections.topicCoOccurrence ? 'lg:col-span-6' : 'lg:col-span-12'
-                      } flex flex-col`}
-                    >
-                      <PhraseContrastChart
-                        positive={phraseContrast.positive}
-                        negative={phraseContrast.negative}
+                    <div className="lg:col-span-5">
+                      <WordCloudVisualizer
+                        reviews={filteredReviews}
+                        thresholds={thresholds}
                         activeKeyword={filters.keyword}
-                        onSelectPhrase={(keyword) => handleUpdateFilters({ keyword })}
+                        onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
+                        customStopwords={customStopwords}
+                        onAddStopword={handleAddStopword}
+                        onRemoveStopword={handleRemoveStopword}
+                        onResetStopwords={handleResetStopwords}
+                        compact
+                        onViewAll={() => setActiveTab('keywords')}
                       />
                     </div>
-                  )}
-                </div>
-              )}
-            </CollapsibleGroup>
-
-            <CollapsibleGroup
-              id="dataAndListings"
-              title="Listings table, keywords & dataset health"
-              subtitle="Compact rollup table, frequent phrases cloud, and duplicate/outlier health audit"
-              summary={`${allListings.length} listings · ${healthIssues.filter((i) => i.count > 0).length} audit flags`}
-              collapsed={Boolean(collapsedGroups.dataAndListings)}
-              onToggle={handleToggleGroup}
-            >
-              {overviewSections.listingsAndKeywords && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  <div className="lg:col-span-7">
-                    <TopListings
-                      listings={allListings}
-                      neighborhoodsRollup={allNeighborhoods}
-                      thresholds={thresholds}
-                      activeListingId={filters.listingId}
-                      activeNeighborhood={filters.neighborhood}
-                      density={density}
-                      pinnedListingIds={pinnedListingIds}
-                      onTogglePinListing={handleTogglePinListing}
-                      onOpenDetail={(id) => setDetailListingId(id)}
-                      onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-                      onSelectNeighborhood={(neighborhood) =>
-                        handleUpdateFilters({ neighborhood })
-                      }
-                      onCompareListing={handleCompareListing}
-                      onCompareNeighborhood={handleCompareNeighborhood}
-                      onOpenScorecard={(id) => setScorecardListingId(id)}
-                      compact
-                      onViewAll={() => setActiveTab('listings')}
-                    />
                   </div>
-                  <div className="lg:col-span-5">
-                    <WordCloudVisualizer
-                      reviews={filteredReviews}
-                      thresholds={thresholds}
-                      activeKeyword={filters.keyword}
-                      onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
-                      customStopwords={customStopwords}
-                      onAddStopword={handleAddStopword}
-                      onRemoveStopword={handleRemoveStopword}
-                      onResetStopwords={handleResetStopwords}
-                      compact
-                      onViewAll={() => setActiveTab('keywords')}
-                    />
-                  </div>
-                </div>
-              )}
+                )}
 
-              {overviewSections.healthAudit && (
-                <DataHealthPanel
-                  issues={healthIssues}
-                  totalReviews={filteredReviews.length}
-                  suppressedDuplicateCount={activeSuppressedDupIds.length}
-                  nearDuplicates={nearDuplicates}
-                  onInspectIssue={handleInspectHealthIssue}
-                  onInspectNearDuplicate={handleInspectNearDuplicate}
-                  onDeduplicate={handleDeduplicateDataset}
-                  onRestoreSuppressed={handleRestoreSuppressedDuplicates}
-                />
-              )}
-            </CollapsibleGroup>
+                {overviewSections.healthAudit && (
+                  <DataHealthPanel
+                    issues={healthIssues}
+                    totalReviews={filteredReviews.length}
+                    suppressedDuplicateCount={activeSuppressedDupIds.length}
+                    nearDuplicates={nearDuplicates}
+                    onInspectIssue={handleInspectHealthIssue}
+                    onInspectNearDuplicate={handleInspectNearDuplicate}
+                    onDeduplicate={handleDeduplicateDataset}
+                    onRestoreSuppressed={handleRestoreSuppressedDuplicates}
+                  />
+                )}
+              </CollapsibleGroup>
+            )}
           </div>
         )}
 
@@ -2615,6 +2847,13 @@ export function App() {
             listingTitleMap={listingTitleMap}
             topicDefinitions={topicDefinitions}
             customTemplates={customReplyTemplates}
+            slaTargetDays={slaTargetDays}
+            onChangeSlaTargetDays={(days) => {
+              setSlaTargetDays(days);
+              showToast(`Reply SLA target set to ${days} day${days === 1 ? '' : 's'}`, {
+                tone: 'info',
+              });
+            }}
             onUpdateAnnotation={handleUpdateAnnotation}
             onOpenTemplates={() => setIsTemplatesOpen(true)}
             onJumpToReviews={(listingId) => {

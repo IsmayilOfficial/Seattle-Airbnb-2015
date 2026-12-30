@@ -29,7 +29,57 @@ export const HostPortfolioPanel: React.FC<HostPortfolioPanelProps> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile card layout */}
+      <div className="md:hidden divide-y divide-[#ECEFED]">
+        {rows.map((row) => {
+          const scoreCls =
+            row.avgCompound >= thresholds.positive
+              ? 'text-[#15803D]'
+              : row.avgCompound <= thresholds.negative
+              ? 'text-[#BE123C]'
+              : 'text-[#14231F]';
+          return (
+            <button
+              key={row.hostName}
+              type="button"
+              onClick={() => onFilterHost?.(row.hostName)}
+              className="w-full p-4 text-left hover:bg-[#FAFBF9] space-y-2 cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-[#14231F]">{row.hostName}</span>
+                <span className={`font-mono text-sm font-semibold tabular-nums ${scoreCls}`}>
+                  {row.avgCompound > 0 ? `+${row.avgCompound.toFixed(3)}` : row.avgCompound.toFixed(3)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#64726D] font-mono">
+                <span>{row.listingCount} listings</span>
+                <span>{row.reviewCount} reviews</span>
+                <span className="inline-flex items-center gap-1 text-[#15803D]">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {row.passCount} pass
+                </span>
+                {row.missCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[#BE123C]">
+                    <AlertTriangle className="w-3 h-3" />
+                    {row.missCount} miss
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-[#64726D]">
+                <span>Watch: <strong className="text-[#14231F]">{row.worstTopic}</strong></span>
+                {row.openFollowUps > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-mono font-semibold">
+                    {row.openFollowUps} Follow-up{row.openFollowUps === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop table layout */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-[#E2E6E3] text-[11px] font-medium text-[#64726D] bg-[#FAFBFA]">

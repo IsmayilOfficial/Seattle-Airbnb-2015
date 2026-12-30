@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GitCommitHorizontal, Plus, Trash2, ArrowRight } from 'lucide-react';
+import { GitCommitHorizontal, Plus, Trash2, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { InterventionEntry, ListingMetrics, ReviewRecord, SentimentThresholds } from '../types';
 import { computeInterventionImpact } from '../services/forecastEngine';
 
@@ -25,6 +25,11 @@ export const InterventionTracker: React.FC<InterventionTrackerProps> = ({
   const [date, setDate] = useState('2015-09-01');
   const [listingId, setListingId] = useState('');
   const [note, setNote] = useState('');
+  const [expandedFeeds, setExpandedFeeds] = useState<Record<string, boolean>>({});
+
+  const toggleFeed = (id: string) => {
+    setExpandedFeeds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +63,7 @@ export const InterventionTracker: React.FC<InterventionTrackerProps> = ({
               Before &amp; after intervention tracker
             </h2>
             <p className="text-xs text-[#64726D] mt-0.5">
-              Log upgrades or fixes by date to measure real sentiment lift across reviews before vs. after the change.
+              Log upgrades or fixes by date to measure real sentiment lift and inspect before vs. after guest reviews side by side.
             </p>
           </div>
         </div>
@@ -150,10 +155,35 @@ export const InterventionTracker: React.FC<InterventionTrackerProps> = ({
                 ? 'text-[#BE123C]'
                 : 'text-[#475550]';
 
+            const isFeedOpen = Boolean(expandedFeeds[item.id]);
+            const scopedDated = isFeedOpen
+              ? reviews.filter((r) => {
+                  if (!r.date) return false;
+                  if (item.listingId && item.listingId !== 'all' && r.listingId !== item.listingId) {
+                    return false;
+                  }
+                  return true;
+                })
+              : [];
+            const beforeFeed = isFeedOpen
+              ? scopedDated
+                  .filter((r) => (r.date ?? '').slice(0, 10) < item.date)
+                  .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
+                  .slice(0, 3)
+              : [];
+            const afterFeed = isFeedOpen
+              ? scopedDated
+                  .filter((r) => (r.date ?? '').slice(0, 10) >= item.date)
+                  .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
+                  .slice(0, 3)
+              : [];
+
             return (
               <div
                 key={item.id}
-                className="rounded-lg border border-[#E2E6E3] bg-[#FAFBF9] p-4 space-y-3"
+                className={`rounded-lg border border-[#E2E6E3] bg-[#FAFBF9] p-4 space-y-3 ${
+                  isFeedOpen ? 'md:col-span-2' : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -164,14 +194,33 @@ export const InterventionTracker: React.FC<InterventionTrackerProps> = ({
                       {item.date} · {item.listingId ? titleMap[item.listingId] ?? item.listingId : 'All listings'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteIntervention(item.id)}
-                    aria-label={`Remove intervention ${item.title}`}
-                    className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleFeed(item.id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#E2E6E3] bg-white hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] hover:text-[#14231F] cursor-pointer"
+                    >
+                      {isFeedOpen ? (
+                        <>
+                          Hide feed
+                          <ChevronUp className="w-3 h-3" />
+                        </>
+                      ) : (
+                        <>
+                          Compare reviews
+                          <ChevronDown className="w-3 h-3" />
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteIntervention(item.id)}
+                      aria-label={`Remove intervention ${item.title}`}
+                      className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-[#ECEFED]">
@@ -205,6 +254,82 @@ export const InterventionTracker: React.FC<InterventionTrackerProps> = ({
                   <p className="text-[11px] text-[#475550] leading-relaxed">
                     {item.note}
                   </p>
+                )}
+
+                {isFeedOpen && (
+                  <div className="pt-3 border-t border-[#E2E6E3] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64726D]">
+                        Latest before {item.date}
+                      </p>
+                      {beforeFeed.length === 0 ? (
+                        <p className="text-[11px] text-[#64726D] italic">No dated reviews before this date.</p>
+                      ) : (
+                        beforeFeed.map((r) => (
+                          <div
+                            key={r.id}
+                            className="rounded-md border border-[#E2E6E3] bg-white p-2.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                              <span className="text-[#64726D] truncate">
+                                {(r.date ?? '').slice(0, 10)} · {titleMap[r.listingId] ?? r.listingId}
+                              </span>
+                              <span
+                                className={`font-semibold shrink-0 ${
+                                  r.compound >= thresholds.positive
+                                    ? 'text-[#15803D]'
+                                    : r.compound <= thresholds.negative
+                                    ? 'text-[#BE123C]'
+                                    : 'text-[#B45309]'
+                                }`}
+                              >
+                                {r.compound >= 0 ? `+${r.compound.toFixed(2)}` : r.compound.toFixed(2)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#14231F] line-clamp-3 leading-relaxed">
+                              {r.comment}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5B4C]">
+                        First after {item.date}
+                      </p>
+                      {afterFeed.length === 0 ? (
+                        <p className="text-[11px] text-[#64726D] italic">No dated reviews on or after this date yet.</p>
+                      ) : (
+                        afterFeed.map((r) => (
+                          <div
+                            key={r.id}
+                            className="rounded-md border border-[#CFE0D9] bg-white p-2.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                              <span className="text-[#64726D] truncate">
+                                {(r.date ?? '').slice(0, 10)} · {titleMap[r.listingId] ?? r.listingId}
+                              </span>
+                              <span
+                                className={`font-semibold shrink-0 ${
+                                  r.compound >= thresholds.positive
+                                    ? 'text-[#15803D]'
+                                    : r.compound <= thresholds.negative
+                                    ? 'text-[#BE123C]'
+                                    : 'text-[#B45309]'
+                                }`}
+                              >
+                                {r.compound >= 0 ? `+${r.compound.toFixed(2)}` : r.compound.toFixed(2)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#14231F] line-clamp-3 leading-relaxed">
+                              {r.comment}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
             );
