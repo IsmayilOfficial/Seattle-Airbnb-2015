@@ -11,6 +11,10 @@ import {
   AlertTriangle,
   Settings2,
   Clock,
+  LayoutList,
+  Columns3,
+  Timer,
+  Send,
 } from 'lucide-react';
 import {
   CustomReplyTemplate,
@@ -18,6 +22,7 @@ import {
   ReviewAnnotation,
   ReviewRecord,
   TopicDefinition,
+  TriageWorkflowStatus,
 } from '../types';
 import {
   generateHostReplyDraft,
@@ -25,6 +30,7 @@ import {
   ReplyTone,
 } from '../services/replyTemplates';
 import { computeFollowUpAgingDays } from '../services/forecastEngine';
+import { computeResponseSlaMetrics } from '../services/portfolioEngine';
 
 type QueueFilter = 'open' | 'followup' | 'starred' | 'mismatches' | 'resolved';
 
@@ -38,6 +44,8 @@ interface QueueItem {
   tags: string[];
   note: string;
   agingDays: number | null;
+  workflowStatus: TriageWorkflowStatus;
+  repliedAt?: string;
 }
 
 interface ActionQueueProps {
@@ -64,12 +72,20 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   onJumpToReviews,
 }) => {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('open');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [draggedId, setDraggedId] = useState<string | number | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TriageWorkflowStatus | null>(null);
   const [openNoteId, setOpenNoteId] = useState<string | number | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [openReplyId, setOpenReplyId] = useState<string | number | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [selectedTemplateKey, setSelectedTemplateKey] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | number | null>(null);
+
+  const slaSummary = useMemo(
+    () => computeResponseSlaMetrics(reviews, annotations, 3),
+    [reviews, annotations]
+  );
 
   const topicLabelMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -94,7 +110,13 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
       const mismatch = mismatchMap.get(review.id);
       const isMismatch = Boolean(mismatch);
 
-      if (isFollowUp || isResolved || isStarred || isMismatch) {
+      if (isFollowUp || isResolved || isStarred || isMismatch || ann.workflowStatus === 'working') {
+        const workflowStatus: TriageWorkflowStatus =
+          isResolved || ann.workflowStatus === 'resolved'
+            ? 'resolved'
+            : ann.workflowStatus === 'working'
+            ? 'working'
+            : 'open';
         items.push({
           review,
           isFollowUp,
@@ -105,6 +127,8 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
           tags,
           note: ann.note ?? '',
           agingDays: computeFollowUpAgingDays(review, ann),
+          workflowStatus,
+          repliedAt: ann.repliedAt,
         });
       }
     }
@@ -186,16 +210,27 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
     }
   };
 
-  const handleMarkResolved = (item: QueueItem) => {
-    const nextTags = item.tags.filter((t) => t !== 'Follow-up');
-    if (!nextTags.includes('Resolved')) nextTags.push('Resolved');
-    onUpdateAnnotation(item.review.id, { tags: nextTags });
+  const handleSetWorkflowStatus = (item: QueueItem, status: TriageWorkflowStatus) => {
+    let nextTags = [...item.tags];
+    if (status === 'resolved') {
+      nextTags = nextTags.filter((t) => t !== 'Follow-up');
+      if (!nextTags.includes('Resolved')) nextTags.push('Resolved');
+    } else if (status === 'working') {
+      nextTags = nextTags.filter((t) => t !== 'Resolved');
+      if (!nextTags.includes('Follow-up')) nextTags.push('Follow-up');
+    } else {
+      nextTags = nextTags.filter((t) => t !== 'Resolved');
+    }
+    onUpdateAnnotation(item.review.id, { tags: nextTags, workflowStatus: status });
   };
 
-  const handleReopen = (item: QueueItem) => {
-    const nextTags = item.tags.filter((t) => t !== 'Resolved');
-    if (!nextTags.includes('Follow-up')) nextTags.push('Follow-up');
-    onUpdateAnnotation(item.review.id, { tags: nextTags });
+  const handleMarkResolved = (item: QueueItem) => handleSetWorkflowStatus(item, 'resolved');
+
+  const handleReopen = (item: QueueItem) => handleSetWorkflowStatus(item, 'open');
+
+  const handleToggleReplied = (item: QueueItem) => {
+    const nextDate = item.repliedAt ? undefined : new Date().toISOString().slice(0, 10);
+    onUpdateAnnotation(item.review.id, { repliedAt: nextDate });
   };
 
   const handleExportQueueCSV = () => {
@@ -305,45 +340,258 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         </div>
       </div>
 
-      {/* Filter pills & compact KPI strip */}
+      {/* Response SLA KPI strip */}
+      <div className="px-6 py-3.5 border-b border-[#E2E6E3] bg-[#F6F7F5] grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D] inline-flex items-center gap-1">
+            <Timer className="w-3 h-3 text-[#1E5B4C]" />
+            Avg reply time
+          </p>
+          <p className="font-mono text-lg font-semibold text-[#14231F] mt-0.5 tabular-nums">
+            {slaSummary.avgResponseDays !== null ? `${slaSummary.avgResponseDays}d` : '—'}
+          </p>
+        </div>
+        <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
+            3-day reply SLA
+          </p>
+          <p
+            className={`font-mono text-lg font-semibold mt-0.5 tabular-nums ${
+              slaSummary.onTimePct === null
+                ? 'text-[#14231F]'
+                : slaSummary.onTimePct >= 80
+                ? 'text-[#15803D]'
+                : 'text-[#B45309]'
+            }`}
+          >
+            {slaSummary.onTimePct !== null ? `${slaSummary.onTimePct}%` : '—'}
+          </p>
+        </div>
+        <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
+            Replied / pending
+          </p>
+          <p className="font-mono text-lg font-semibold text-[#14231F] mt-0.5 tabular-nums">
+            {slaSummary.repliedCount} / {slaSummary.pendingCount}
+          </p>
+        </div>
+        <div className="bg-white border border-[#E2E6E3] rounded-lg px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#64726D]">
+            Overdue (&gt;3d)
+          </p>
+          <p
+            className={`font-mono text-lg font-semibold mt-0.5 tabular-nums ${
+              slaSummary.overdueCount > 0 ? 'text-[#BE123C]' : 'text-[#15803D]'
+            }`}
+          >
+            {slaSummary.overdueCount}
+          </p>
+        </div>
+      </div>
+
+      {/* Filter pills & List/Kanban view toggle */}
       <div className="px-6 py-3.5 bg-[#FAFBFA] border-b border-[#E2E6E3] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          {filterButtons.map((btn) => {
-            const active = queueFilter === btn.key;
-            return (
-              <button
-                key={btn.key}
-                type="button"
-                onClick={() => setQueueFilter(btn.key)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
-                  active
-                    ? 'bg-[#1E5B4C] border-[#1E5B4C] text-white'
-                    : 'bg-white border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C] hover:text-[#14231F]'
-                }`}
-              >
-                {btn.label}
-                <span
-                  className={`font-mono text-[11px] ${
-                    active ? 'text-white/85' : 'text-[#64726D]'
+          {viewMode === 'list' &&
+            filterButtons.map((btn) => {
+              const active = queueFilter === btn.key;
+              return (
+                <button
+                  key={btn.key}
+                  type="button"
+                  onClick={() => setQueueFilter(btn.key)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                    active
+                      ? 'bg-[#1E5B4C] border-[#1E5B4C] text-white'
+                      : 'bg-white border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C] hover:text-[#14231F]'
                   }`}
                 >
-                  {btn.count}
-                </span>
-              </button>
+                  {btn.label}
+                  <span
+                    className={`font-mono text-[11px] ${
+                      active ? 'text-white/85' : 'text-[#64726D]'
+                    }`}
+                  >
+                    {btn.count}
+                  </span>
+                </button>
+              );
+            })}
+          {viewMode === 'kanban' && (
+            <span className="text-xs text-[#64726D]">
+              Drag cards between <strong className="text-[#14231F]">Open</strong>,{' '}
+              <strong className="text-[#14231F]">Working</strong>, and{' '}
+              <strong className="text-[#14231F]">Resolved</strong> columns.
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#EAECE9] border border-[#E2E6E3]">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                viewMode === 'list' ? 'bg-white text-[#14231F] shadow-sm' : 'text-[#475550]'
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              List
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                viewMode === 'kanban' ? 'bg-white text-[#14231F] shadow-sm' : 'text-[#475550]'
+              }`}
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              Kanban
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => onJumpToReviews()}
+            className="text-xs font-medium text-[#1E5B4C] hover:underline cursor-pointer hidden sm:inline"
+          >
+            Browse all reviews →
+          </button>
+        </div>
+      </div>
+
+      {/* Kanban board view */}
+      {viewMode === 'kanban' ? (
+        <div className="p-4 sm:p-6 bg-[#F6F7F5] grid grid-cols-1 md:grid-cols-3 gap-4">
+          {([
+            { key: 'open', title: 'Open', accent: 'border-t-[#B45309]' },
+            { key: 'working', title: 'Working', accent: 'border-t-[#1E5B4C]' },
+            { key: 'resolved', title: 'Resolved', accent: 'border-t-[#15803D]' },
+          ] as Array<{ key: TriageWorkflowStatus; title: string; accent: string }>).map((col) => {
+            const colItems = allItems.filter((i) => i.workflowStatus === col.key);
+            const isOver = dragOverCol === col.key;
+            return (
+              <div
+                key={col.key}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragOverCol !== col.key) setDragOverCol(col.key);
+                }}
+                onDragLeave={() => setDragOverCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverCol(null);
+                  const found = allItems.find((i) => String(i.review.id) === String(draggedId));
+                  if (found) handleSetWorkflowStatus(found, col.key);
+                  setDraggedId(null);
+                }}
+                className={`rounded-xl border border-[#E2E6E3] border-t-4 ${col.accent} bg-white/80 p-3 min-h-[260px] flex flex-col gap-2.5 transition-colors ${
+                  isOver ? 'ring-2 ring-[#1E5B4C] bg-[#EBF3F0]/50' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between px-1 pb-1 border-b border-[#ECEFED]">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[#14231F]">
+                    {col.title}
+                  </h3>
+                  <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#EAECE9] text-[#475550]">
+                    {colItems.length}
+                  </span>
+                </div>
+
+                {colItems.length === 0 ? (
+                  <p className="text-[11px] text-[#64726D] text-center py-8">
+                    Drop cards here
+                  </p>
+                ) : (
+                  colItems.map((item) => {
+                    const listingTitle = listingTitleMap[item.review.listingId] ?? item.review.listingId;
+                    return (
+                      <div
+                        key={item.review.id}
+                        draggable
+                        onDragStart={() => setDraggedId(item.review.id)}
+                        onDragEnd={() => {
+                          setDraggedId(null);
+                          setDragOverCol(null);
+                        }}
+                        className="rounded-lg border border-[#E2E6E3] bg-white p-3 space-y-2 shadow-xs cursor-grab active:cursor-grabbing hover:border-[#1E5B4C] transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#14231F] leading-snug">
+                            {listingTitle}
+                          </span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold shrink-0 ${
+                              item.review.compound >= 0.2
+                                ? 'text-[#15803D]'
+                                : item.review.compound <= -0.2
+                                ? 'text-[#BE123C]'
+                                : 'text-[#B45309]'
+                            }`}
+                          >
+                            {item.review.compound >= 0 ? '+' : ''}
+                            {item.review.compound.toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#475550] line-clamp-3 leading-relaxed">
+                          {item.review.comment}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[#ECEFED]">
+                          <div className="flex items-center gap-1">
+                            {item.agingDays !== null && !item.isResolved && (
+                              <span
+                                className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                                  item.agingDays >= 7
+                                    ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
+                                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                }`}
+                              >
+                                {item.agingDays}d
+                              </span>
+                            )}
+                            {item.repliedAt && (
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#15803D]">
+                                Replied
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleReplied(item)}
+                              className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C] cursor-pointer"
+                            >
+                              {item.repliedAt ? 'Undo reply' : 'Mark replied'}
+                            </button>
+                            {col.key !== 'working' && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetWorkflowStatus(item, 'working')}
+                                className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#CFE0D9] bg-[#EBF3F0] text-[#1E5B4C] cursor-pointer"
+                              >
+                                Working
+                              </button>
+                            )}
+                            {col.key !== 'resolved' && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetWorkflowStatus(item, 'resolved')}
+                                className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#1E5B4C] text-white cursor-pointer"
+                              >
+                                Done
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             );
           })}
         </div>
-
-        <button
-          type="button"
-          onClick={() => onJumpToReviews()}
-          className="text-xs font-medium text-[#1E5B4C] hover:underline cursor-pointer"
-        >
-          Browse all reviews →
-        </button>
-      </div>
-
-      {/* Queue list */}
+      ) : (
+      /* Queue list */
       <div className="divide-y divide-[#ECEFED]">
         {visibleItems.length === 0 ? (
           <div className="py-14 px-6 text-center">
@@ -633,6 +881,20 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
                         Reply
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReplied(item)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer ${
+                          item.repliedAt
+                            ? 'bg-[#ECFDF3] border-[#BBF7D0] text-[#15803D] font-medium'
+                            : 'bg-white border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550]'
+                        }`}
+                        title={item.repliedAt ? `Replied on ${item.repliedAt}` : 'Log reply date for SLA'}
+                      >
+                        <Send className="w-3 h-3" />
+                        {item.repliedAt ? 'Replied' : 'Mark replied'}
+                      </button>
+
                       {item.isStarred && (
                         <button
                           type="button"
@@ -652,6 +914,7 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
           })
         )}
       </div>
+      )}
     </section>
   );
 };

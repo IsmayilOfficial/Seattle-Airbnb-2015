@@ -85,36 +85,6 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Compact horizontal nav for mobile only */}
-      <nav
-        aria-label="Mobile"
-        className="flex md:hidden items-center gap-1 px-4 pb-2 overflow-x-auto border-t border-[#F0F2F0]"
-      >
-        {NAV_ITEMS.map((item) => {
-          const isActive = activeTab === item.key;
-          const showBadge = item.key === 'triage' && followUpCount > 0;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => onSelectTab(item.key)}
-              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors inline-flex items-center gap-1 ${
-                isActive
-                  ? 'border-[#1E5B4C] text-[#1E5B4C] font-semibold'
-                  : 'border-transparent text-[#475550]'
-              }`}
-            >
-              <span>{item.label}</span>
-              {showBadge && (
-                <span className="font-mono text-[10px] font-semibold px-1 rounded bg-[#FFFBEB] text-[#B45309] leading-tight">
-                  {followUpCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
     </header>
   );
 };

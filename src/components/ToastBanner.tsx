@@ -34,7 +34,7 @@ export const ToastBanner: React.FC<ToastBannerProps> = ({ toast, onDismiss }) =>
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-[#2D5247] bg-[#14231F] px-3.5 py-2.5 text-[#F6F7F5] shadow-lg transition-all print:hidden"
+      className="fixed bottom-16 md:bottom-4 right-4 z-50 max-w-sm rounded-xl border border-[#2D5247] bg-[#14231F] px-3.5 py-2.5 text-[#F6F7F5] shadow-lg transition-all print:hidden"
     >
       <div className="flex items-center gap-2.5">
         <Icon className="h-4 w-4 shrink-0 text-[#6EE7B7]" />

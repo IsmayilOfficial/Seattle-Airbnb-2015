@@ -67,6 +67,11 @@ interface ReviewExplorerProps {
   onSaveQueryPreset?: (label: string, query: string) => void;
   onDeleteQueryPreset?: (id: string) => void;
   onOpenExportWizard?: () => void;
+  onBulkUpdateAnnotations?: (
+    reviewIds: Array<string | number>,
+    updater: (existing: ReviewAnnotation) => Partial<ReviewAnnotation>,
+    summaryLabel: string
+  ) => void;
 }
 
 export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
@@ -94,6 +99,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   onSaveQueryPreset,
   onDeleteQueryPreset,
   onOpenExportWizard,
+  onBulkUpdateAnnotations,
 }) => {
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
@@ -637,10 +643,83 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             </label>
 
             {selectedIds.size > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-[#E2E6E3]">
-                <span className="font-mono text-[#14231F]">
+              <div className="flex flex-wrap items-center gap-1.5 pl-2 border-l border-[#E2E6E3]">
+                <span className="font-mono font-semibold text-[#14231F] mr-1">
                   {selectedIds.size} selected
                 </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ids = Array.from(selectedIds);
+                    if (onBulkUpdateAnnotations) {
+                      onBulkUpdateAnnotations(ids, () => ({ starred: true }), `Starred ${ids.length} reviews`);
+                    } else {
+                      ids.forEach((id) => onUpdateAnnotation(id, { starred: true }));
+                    }
+                    setSelectedIds(new Set());
+                  }}
+                  className="px-2 py-0.5 rounded border border-[#E2E6E3] bg-white text-[#92400E] hover:border-[#D97706] font-medium cursor-pointer"
+                >
+                  Star
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ids = Array.from(selectedIds);
+                    const applyTag = (existing: ReviewAnnotation) => {
+                      const tags = new Set(existing.tags ?? []);
+                      tags.delete('Resolved');
+                      tags.add('Follow-up');
+                      return { tags: Array.from(tags), workflowStatus: 'open' as const };
+                    };
+                    if (onBulkUpdateAnnotations) {
+                      onBulkUpdateAnnotations(ids, applyTag, `Flagged ${ids.length} for Follow-up`);
+                    } else {
+                      ids.forEach((id) => onUpdateAnnotation(id, applyTag(annotations[String(id)] ?? {})));
+                    }
+                    setSelectedIds(new Set());
+                  }}
+                  className="px-2 py-0.5 rounded border border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:border-[#B45309] font-medium cursor-pointer"
+                >
+                  Follow-up
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ids = Array.from(selectedIds);
+                    const applyResolve = (existing: ReviewAnnotation) => {
+                      const tags = new Set(existing.tags ?? []);
+                      tags.delete('Follow-up');
+                      tags.add('Resolved');
+                      return { tags: Array.from(tags), workflowStatus: 'resolved' as const };
+                    };
+                    if (onBulkUpdateAnnotations) {
+                      onBulkUpdateAnnotations(ids, applyResolve, `Resolved ${ids.length} reviews`);
+                    } else {
+                      ids.forEach((id) => onUpdateAnnotation(id, applyResolve(annotations[String(id)] ?? {})));
+                    }
+                    setSelectedIds(new Set());
+                  }}
+                  className="px-2 py-0.5 rounded border border-[#BBF7D0] bg-[#ECFDF3] text-[#15803D] hover:border-[#15803D] font-medium cursor-pointer"
+                >
+                  Resolve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ids = Array.from(selectedIds);
+                    const today = new Date().toISOString().slice(0, 10);
+                    if (onBulkUpdateAnnotations) {
+                      onBulkUpdateAnnotations(ids, () => ({ repliedAt: today }), `Marked ${ids.length} replied`);
+                    } else {
+                      ids.forEach((id) => onUpdateAnnotation(id, { repliedAt: today }));
+                    }
+                    setSelectedIds(new Set());
+                  }}
+                  className="px-2 py-0.5 rounded border border-[#CFE0D9] bg-[#EBF3F0] text-[#1E5B4C] hover:border-[#1E5B4C] font-medium cursor-pointer"
+                >
+                  Mark replied
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -649,9 +728,9 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                       'seattle_stays_selected'
                     )
                   }
-                  className="text-[#1E5B4C] font-semibold hover:underline cursor-pointer"
+                  className="text-[#1E5B4C] font-semibold hover:underline cursor-pointer ml-1"
                 >
-                  Export selected CSV
+                  Export CSV
                 </button>
                 {selectedLocalIds.length > 0 && (
                   <button
@@ -668,7 +747,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                  className="text-[#64726D] hover:text-[#14231F] cursor-pointer ml-1"
                 >
                   Clear
                 </button>

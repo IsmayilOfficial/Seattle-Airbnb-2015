@@ -1,11 +1,13 @@
-import React from 'react';
-import { X, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { ListingScorecard, SentimentThresholds } from '../types';
+import React, { useMemo } from 'react';
+import { X, CheckCircle2, AlertTriangle, Printer, Sparkles, Wrench } from 'lucide-react';
+import { ListingScorecard, SentimentThresholds, TopicDefinition } from '../types';
+import { computeListingActionChecklist } from '../services/portfolioEngine';
 
 interface ListingScorecardModalProps {
   scorecard: ListingScorecard | null;
   onClose: () => void;
   thresholds: SentimentThresholds;
+  topicDefinitions?: TopicDefinition[];
   onFilterReviews: (listingId: string) => void;
   onCompareListing: (listingId: string) => void;
 }
@@ -14,9 +16,15 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
   scorecard,
   onClose,
   thresholds,
+  topicDefinitions = [],
   onFilterReviews,
   onCompareListing,
 }) => {
+  const checklist = useMemo(() => {
+    if (!scorecard) return null;
+    return computeListingActionChecklist(scorecard.listing, topicDefinitions, thresholds);
+  }, [scorecard, topicDefinitions, thresholds]);
+
   if (!scorecard) return null;
 
   const { listing, grade, scoreOutOf100, strengths, watchouts, topPhrases } = scorecard;
@@ -30,12 +38,12 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
       : 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#14231F]/35 backdrop-blur-[2px] no-print">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#14231F]/35 backdrop-blur-[2px] print-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Scorecard for ${listing.title}`}
-        className="bg-white border border-[#E2E6E3] rounded-xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-xl overflow-hidden"
+        className="bg-white border border-[#E2E6E3] rounded-xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-xl overflow-hidden print-only-report"
       >
         <div className="p-6 pb-4 border-b border-[#E2E6E3] flex items-start justify-between gap-4">
           <div className="flex items-start gap-4 min-w-0">
@@ -65,7 +73,7 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close scorecard"
-            className="p-1.5 rounded-lg text-[#64726D] hover:text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer shrink-0"
+            className="p-1.5 rounded-lg text-[#64726D] hover:text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer shrink-0 no-print"
           >
             <X className="w-4 h-4" />
           </button>
@@ -213,6 +221,59 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
             </div>
           )}
 
+          {/* Automated Top 3 Wins & Top 3 Fixes action checklist */}
+          {checklist && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[#E2E6E3]">
+              <div className="rounded-lg border border-[#BBF7D0] bg-[#ECFDF3]/55 p-3.5 space-y-2.5">
+                <h3 className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Top 3 wins to promote
+                </h3>
+                <ul className="space-y-2 text-xs">
+                  {checklist.wins.map((item) => (
+                    <li key={item.id} className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#14231F]">{item.title}</span>
+                        {item.metric && (
+                          <span className="font-mono text-[10px] font-semibold text-[#15803D] shrink-0">
+                            {item.metric}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#475550] leading-snug">{item.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB]/65 p-3.5 space-y-2.5">
+                <h3 className="text-xs font-semibold text-[#B45309] inline-flex items-center gap-1.5">
+                  <Wrench className="w-3.5 h-3.5" />
+                  Top 3 fixes checklist
+                </h3>
+                <ul className="space-y-2 text-xs">
+                  {checklist.fixes.map((item) => (
+                    <li key={item.id} className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#14231F]">{item.title}</span>
+                        {item.metric && (
+                          <span
+                            className={`font-mono text-[10px] font-semibold shrink-0 ${
+                              item.priority === 'high' ? 'text-[#BE123C]' : 'text-[#B45309]'
+                            }`}
+                          >
+                            {item.metric}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#475550] leading-snug">{item.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
           {/* Strengths & Watchouts */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2.5">
@@ -268,17 +329,27 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
           </div>
         </div>
 
-        <div className="px-6 py-4 border-t border-[#E2E6E3] bg-[#FAFBFA] flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onCompareListing(listing.listingId);
-              onClose();
-            }}
-            className="text-xs font-medium text-[#1E5B4C] hover:underline cursor-pointer"
-          >
-            Add to comparison
-          </button>
+        <div className="px-6 py-4 border-t border-[#E2E6E3] bg-[#FAFBFA] flex flex-wrap items-center justify-between gap-2 no-print">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                onCompareListing(listing.listingId);
+                onClose();
+              }}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+            >
+              Add to comparison
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E2E6E3] bg-white text-xs font-medium text-[#475550] hover:border-[#1E5B4C] hover:text-[#14231F] cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#1E5B4C]" />
+              Print PDF
+            </button>
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"

@@ -311,11 +311,15 @@ export interface OverviewSectionVisibility {
   healthAudit: boolean;
 }
 
+export type TriageWorkflowStatus = 'open' | 'working' | 'resolved';
+
 export interface ReviewAnnotation {
   starred?: boolean;
   note?: string;
   tags?: string[];
   followUpSince?: string;
+  workflowStatus?: TriageWorkflowStatus;
+  repliedAt?: string;
 }
 
 export interface ReviewFieldOverride {
@@ -578,6 +582,76 @@ export interface HostPortfolioRow {
 }
 
 export type ThemeMode = 'light' | 'dark';
+
+export type PersonaPresetKey = 'all' | 'at_risk' | 'mismatches' | 'recent';
+
+export interface PriceBandMetric {
+  id: string;
+  label: string;
+  minPrice: number;
+  maxPrice: number;
+  listingCount: number;
+  reviewCount: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  valueScore: number; // sentiment per $100 normalized
+  isSweetSpot: boolean;
+}
+
+export interface PricingElasticitySummary {
+  bands: PriceBandMetric[];
+  sweetSpot: PriceBandMetric | null;
+  elasticitySlope: number | null; // compound change per +$100/night
+  pearsonR: number | null;
+  pricedListingCount: number;
+}
+
+export interface ActionChecklistItem {
+  id: string;
+  kind: 'win' | 'fix';
+  title: string;
+  detail: string;
+  metric?: string;
+  priority?: 'high' | 'medium';
+}
+
+export interface ListingActionChecklist {
+  wins: ActionChecklistItem[];
+  fixes: ActionChecklistItem[];
+}
+
+export interface ResponseSlaSummary {
+  totalTracked: number;
+  repliedCount: number;
+  pendingCount: number;
+  avgResponseDays: number | null;
+  onTimePct: number | null;
+  targetDays: number;
+  overdueCount: number;
+  byStatus: {
+    open: number;
+    working: number;
+    resolved: number;
+  };
+}
+
+export interface CalendarLoadCell {
+  month: string; // e.g. '2015-08'
+  monthLabel: string; // e.g. 'Aug 15'
+  weekday: number; // 0=Sun..6=Sat
+  count: number;
+  avgCompound: number | null;
+  negativeCount: number;
+}
+
+export interface ActivityTimelinePoint {
+  month: string;
+  label: string;
+  count: number;
+  avgCompound: number;
+  interventions: InterventionEntry[];
+}
 
 export interface WorkspaceBackupPayload {
   version: 1;

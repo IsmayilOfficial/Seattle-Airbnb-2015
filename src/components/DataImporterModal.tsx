@@ -73,27 +73,104 @@ interface ColumnMapping {
   nightlyPrice: number;
 }
 
-function autoDetectMapping(headers: string[]): ColumnMapping {
-  const lower = headers.map((h) => h.toLowerCase());
-  const findIdx = (patterns: string[]) =>
-    lower.findIndex((h) => patterns.some((p) => h.includes(p)));
+function autoDetectMapping(headers: string[], sampleRows: string[][] = []): ColumnMapping {
+  const lower = headers.map((h) => h.toLowerCase().trim());
 
-  const comment = findIdx(['comment', 'review', 'text', 'body', 'feedback', 'message']);
-  const listingId = findIdx(['listing_id', 'listing', 'property', 'video', 'unit', 'id']);
-  const rating = findIdx(['rating', 'stars', 'star', 'score']);
-  const date = findIdx(['date', 'timestamp', 'created', 'month']);
-  const reviewerName = findIdx(['reviewer', 'guest', 'author', 'user', 'name']);
-  const neighborhood = findIdx(['neighborhood', 'neighbourhood', 'area', 'district', 'city']);
-  const nightlyPrice = findIdx(['price', 'rate', 'nightly', 'cost']);
+  const findScored = (exact: string[], partial: string[], exclude: number[] = []) => {
+    let bestIdx = -1;
+    let bestScore = 0;
+    lower.forEach((h, i) => {
+      if (exclude.includes(i)) return;
+      let score = 0;
+      if (exact.some((e) => h === e)) score = 10;
+      else if (partial.some((p) => h.includes(p))) score = 5;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    });
+    return bestIdx;
+  };
+
+  let comment = findScored(
+    ['comment', 'comments', 'review', 'review_text', 'text', 'body', 'feedback'],
+    ['comment', 'review', 'text', 'body', 'feedback', 'message', 'note']
+  );
+  // Fallback: pick column with longest average text length
+  if (comment < 0 && sampleRows.length > 0) {
+    let longestAvg = 0;
+    headers.forEach((_, colIdx) => {
+      const avgLen =
+        sampleRows.slice(0, 10).reduce((s, row) => s + (row[colIdx]?.length ?? 0), 0) /
+        Math.max(1, Math.min(10, sampleRows.length));
+      if (avgLen > longestAvg && avgLen >= 18) {
+        longestAvg = avgLen;
+        comment = colIdx;
+      }
+    });
+  }
+  const used: number[] = comment >= 0 ? [comment] : [];
+
+  const listingId = findScored(
+    ['listing_id', 'listing', 'property_id', 'unit_id', 'listing_name'],
+    ['listing', 'property', 'video', 'unit', 'room_id', 'id'],
+    used
+  );
+  if (listingId >= 0) used.push(listingId);
+
+  let rating = findScored(['rating', 'stars', 'star_rating', 'score'], ['rating', 'star', 'score'], used);
+  if (rating < 0 && sampleRows.length > 0) {
+    const sample = sampleRows.slice(0, 10);
+    const matchedIdx = headers.findIndex((_, colIdx) => {
+      if (used.includes(colIdx)) return false;
+      const vals = sample.map((r) => Number(r[colIdx])).filter((n) => !Number.isNaN(n));
+      return vals.length >= Math.max(2, sample.length * 0.6) && vals.every((n) => n >= 1 && n <= 5);
+    });
+    if (matchedIdx >= 0) rating = matchedIdx;
+  }
+  if (rating >= 0) used.push(rating);
+
+  let date = findScored(['date', 'review_date', 'created_at', 'timestamp'], ['date', 'time', 'created', 'month'], used);
+  if (date < 0 && sampleRows.length > 0) {
+    const sample = sampleRows.slice(0, 10);
+    const isoLike = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}/;
+    const matchedIdx = headers.findIndex((_, colIdx) => {
+      if (used.includes(colIdx)) return false;
+      const hits = sample.filter((r) => isoLike.test(r[colIdx]?.trim() ?? '')).length;
+      return hits >= Math.max(2, sample.length * 0.6);
+    });
+    if (matchedIdx >= 0) date = matchedIdx;
+  }
+  if (date >= 0) used.push(date);
+
+  const reviewerName = findScored(
+    ['reviewer_name', 'reviewer', 'guest_name', 'guest', 'author'],
+    ['reviewer', 'guest', 'author', 'user', 'name'],
+    used
+  );
+  if (reviewerName >= 0) used.push(reviewerName);
+
+  const neighborhood = findScored(
+    ['neighborhood', 'neighbourhood', 'area', 'district'],
+    ['neighborhood', 'neighbourhood', 'area', 'district', 'city'],
+    used
+  );
+  if (neighborhood >= 0) used.push(neighborhood);
+
+  const nightlyPrice = findScored(
+    ['price', 'nightly_price', 'rate', 'nightly_rate'],
+    ['price', 'rate', 'nightly', 'cost'],
+    used
+  );
 
   return {
     comment: comment >= 0 ? comment : lower.length > 1 ? 1 : 0,
-    listingId: listingId >= 0 ? listingId : -1,
-    rating: rating >= 0 ? rating : -1,
-    date: date >= 0 ? date : -1,
-    reviewerName: reviewerName >= 0 ? reviewerName : -1,
-    neighborhood: neighborhood >= 0 ? neighborhood : -1,
-    nightlyPrice: nightlyPrice >= 0 ? nightlyPrice : -1,
+    listingId,
+    rating,
+    date,
+    reviewerName,
+    neighborhood,
+    nightlyPrice,
   };
 }
 
@@ -158,7 +235,7 @@ export const DataImporterModal: React.FC<DataImporterModalProps> = ({
     const body = matrix.slice(1);
     setParsedHeaders(headers);
     setParsedRows(body);
-    setMapping(autoDetectMapping(headers));
+    setMapping(autoDetectMapping(headers, body));
     setStep('map');
   };
 
@@ -351,6 +428,26 @@ export const DataImporterModal: React.FC<DataImporterModalProps> = ({
             </div>
           ) : (
             <div className="space-y-5">
+              {/* Auto-mapped confidence banner */}
+              {(() => {
+                const mappedCount = Object.values(mapping).filter((v) => v >= 0).length;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#EBF3F0] border border-[#CFE0D9] text-xs">
+                    <span className="font-medium text-[#14231F]">
+                      Smart auto-mapping matched{' '}
+                      <strong className="font-mono text-[#1E5B4C]">{mappedCount} of 7</strong> fields from your CSV headers &amp; sample rows.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMapping(autoDetectMapping(parsedHeaders, parsedRows))}
+                      className="text-[#1E5B4C] font-semibold hover:underline cursor-pointer"
+                    >
+                      Re-run auto-map
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Auto-detected column mapping */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {renderMappingSelect('Review text', 'comment', true)}

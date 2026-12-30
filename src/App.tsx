@@ -16,6 +16,7 @@ import {
   ListingMeta,
   NearDuplicateGroup,
   OverviewSectionVisibility,
+  PersonaPresetKey,
   RawReviewRecord,
   ReviewAnnotation,
   ReviewFieldOverride,
@@ -195,6 +196,13 @@ import { HostPortfolioPanel } from './components/HostPortfolioPanel';
 import { ToastBanner, ToastPayload } from './components/ToastBanner';
 import { CsvExportWizardModal } from './components/CsvExportWizardModal';
 import { InsightTourModal } from './components/InsightTourModal';
+import { PricingElasticityPanel } from './components/PricingElasticityPanel';
+import { NeighborhoodRadarChart } from './components/NeighborhoodRadarChart';
+import { SeasonalityHeatmap } from './components/SeasonalityHeatmap';
+import { ActivityTimelineChart } from './components/ActivityTimelineChart';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { QuickSliceBar } from './components/QuickSliceBar';
+import { computePricingElasticity } from './services/portfolioEngine';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -848,6 +856,48 @@ export function App() {
     [reviewsForTrends, thresholds]
   );
 
+  const pricingElasticity = useMemo(
+    () => computePricingElasticity(allListings, thresholds),
+    [allListings, thresholds]
+  );
+
+  const recentCutoffDate = useMemo(() => {
+    let maxDate = '';
+    for (const r of datasetReviews) {
+      const d = (r.date ?? '').slice(0, 10);
+      if (d && d > maxDate) maxDate = d;
+    }
+    if (!maxDate) return '';
+    const ms = Date.parse(`${maxDate}T12:00:00Z`);
+    if (Number.isNaN(ms)) return '';
+    const cutoff = new Date(ms - 90 * 86400000);
+    return cutoff.toISOString().slice(0, 10);
+  }, [datasetReviews]);
+
+  const quickSliceCounts = useMemo(() => {
+    const atRisk = datasetReviews.filter(
+      (r) => r.sentiment === 'negative' || r.compound <= thresholds.negative
+    ).length;
+    const recent = recentCutoffDate
+      ? datasetReviews.filter((r) => (r.date ?? '').slice(0, 10) >= recentCutoffDate).length
+      : 0;
+    return {
+      all: datasetReviews.length,
+      atRisk,
+      mismatches: allMismatches.length,
+      recent,
+    };
+  }, [datasetReviews, thresholds.negative, recentCutoffDate, allMismatches.length]);
+
+  const activePersonaPreset: PersonaPresetKey = useMemo(() => {
+    if (filters.mismatchOnly) return 'mismatches';
+    if (filters.sentiment === 'negative') return 'at_risk';
+    if (recentCutoffDate && filters.dateFrom === recentCutoffDate && !filters.dateTo) {
+      return 'recent';
+    }
+    return 'all';
+  }, [filters.mismatchOnly, filters.sentiment, filters.dateFrom, filters.dateTo, recentCutoffDate]);
+
   const ratingDistribution = useMemo(() => {
     const base = filters.rating === null ? filteredReviews : datasetReviews;
     return computeRatingDistribution(base);
@@ -1483,6 +1533,61 @@ export function App() {
     [activeDatasetId, pushUndoSnapshot, showToast]
   );
 
+  const handleBulkUpdateAnnotations = useCallback(
+    (
+      reviewIds: Array<string | number>,
+      updater: (existing: ReviewAnnotation) => Partial<ReviewAnnotation>,
+      summaryLabel: string
+    ) => {
+      if (reviewIds.length === 0) return;
+      pushUndoSnapshot();
+      const today = new Date().toISOString().slice(0, 10);
+      setAnnotationsByDataset((prev) => {
+        const dsMap = { ...(prev[activeDatasetId] ?? {}) };
+        for (const id of reviewIds) {
+          const key = String(id);
+          const existing = dsMap[key] ?? {};
+          const patch = updater(existing);
+          const nextTags = patch.tags ?? existing.tags ?? [];
+          const hadFollowUp = (existing.tags ?? []).includes('Follow-up');
+          const hasFollowUp = nextTags.includes('Follow-up');
+          const followUpSince =
+            hasFollowUp && !hadFollowUp && !patch.followUpSince && !existing.followUpSince
+              ? today
+              : hasFollowUp
+              ? patch.followUpSince ?? existing.followUpSince
+              : undefined;
+          dsMap[key] = { ...existing, ...patch, followUpSince };
+        }
+        return { ...prev, [activeDatasetId]: dsMap };
+      });
+      showToast(summaryLabel, {
+        actionLabel: 'Undo',
+        onAction: () => document.dispatchEvent(new CustomEvent('seattle-stays-undo')),
+      });
+    },
+    [activeDatasetId, pushUndoSnapshot, showToast]
+  );
+
+  const handleSelectPersonaPreset = useCallback(
+    (preset: PersonaPresetKey) => {
+      if (preset === 'all') {
+        setFilters(EMPTY_FILTERS);
+        showToast('Showing all reviews', { tone: 'info' });
+      } else if (preset === 'at_risk') {
+        setFilters({ ...EMPTY_FILTERS, sentiment: 'negative' });
+        showToast('Sliced to At-Risk negative reviews', { tone: 'info' });
+      } else if (preset === 'mismatches') {
+        setFilters({ ...EMPTY_FILTERS, mismatchOnly: true });
+        showToast('Sliced to rating vs. sentiment mismatches', { tone: 'info' });
+      } else if (preset === 'recent' && recentCutoffDate) {
+        setFilters({ ...EMPTY_FILTERS, dateFrom: recentCutoffDate });
+        showToast(`Sliced to recent 90 days (since ${recentCutoffDate})`, { tone: 'info' });
+      }
+    },
+    [recentCutoffDate, showToast]
+  );
+
   const handleAddIntervention = useCallback(
     (entry: Omit<InterventionEntry, 'id'>) => {
       const next: InterventionEntry = { ...entry, id: `int-${Date.now()}` };
@@ -1911,7 +2016,7 @@ export function App() {
       />
 
       <main
-        className={`flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 ${mainPad} ${sectionGap} ${
+        className={`flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 ${mainPad} pb-24 md:pb-8 ${sectionGap} ${
           isReportOpen ? 'no-print' : ''
         }`}
       >
@@ -1999,6 +2104,12 @@ export function App() {
                 </button>
               </div>
             </div>
+
+            <QuickSliceBar
+              activePreset={activePersonaPreset}
+              onSelectPreset={handleSelectPersonaPreset}
+              counts={quickSliceCounts}
+            />
 
             {overviewSections.executiveTakeaway && (
               <ExecutiveTakeawayBanner
@@ -2135,6 +2246,23 @@ export function App() {
                   thresholds={thresholds}
                 />
               )}
+
+              <ActivityTimelineChart
+                reviews={filteredReviews}
+                interventions={interventions}
+                onSelectMonth={(month) => handleUpdateFilters({ month })}
+              />
+
+              <SeasonalityHeatmap
+                reviews={filteredReviews}
+                thresholds={thresholds}
+                onSelectMonth={(month) => handleUpdateFilters({ month })}
+              />
+
+              <NeighborhoodRadarChart
+                neighborhoods={allNeighborhoods}
+                topicDefinitions={topicDefinitions}
+              />
             </CollapsibleGroup>
 
             <CollapsibleGroup
@@ -2200,6 +2328,8 @@ export function App() {
                   </div>
                 </div>
               )}
+
+              <PricingElasticityPanel summary={pricingElasticity} />
 
               <ListingGoalsPanel
                 listings={allListings}
@@ -2473,6 +2603,7 @@ export function App() {
             onSaveQueryPreset={handleSaveQueryPreset}
             onDeleteQueryPreset={handleDeleteQueryPreset}
             onOpenExportWizard={() => setIsExportWizardOpen(true)}
+            onBulkUpdateAnnotations={handleBulkUpdateAnnotations}
           />
         )}
 
@@ -2674,6 +2805,7 @@ export function App() {
         scorecard={activeScorecard}
         onClose={() => setScorecardListingId(null)}
         thresholds={thresholds}
+        topicDefinitions={topicDefinitions}
         onFilterReviews={handleFilterListingReviews}
         onCompareListing={handleCompareListing}
       />
@@ -2723,6 +2855,12 @@ export function App() {
         changePoint={detectedChangePoint}
         onSelectTab={setActiveTab}
         onOpenBriefing={() => setIsBriefingOpen(true)}
+      />
+
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        followUpCount={openFollowUpCount}
       />
 
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
