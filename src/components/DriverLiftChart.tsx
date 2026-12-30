@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { Download } from 'lucide-react';
+import { exportChartAsPng, exportChartAsSvg } from '../services/chartExport';
 import {
   ResponsiveContainer,
   BarChart,
@@ -21,6 +23,7 @@ export const DriverLiftChart: React.FC<DriverLiftChartProps> = ({
   drivers,
   onSelectDriver,
 }) => {
+  const chartRef = useRef<HTMLDivElement>(null);
   if (drivers.length === 0) {
     return (
       <section className="bg-white border border-[#E2E6E3] rounded-xl p-6 flex flex-col flex-1 justify-center">
@@ -39,16 +42,36 @@ export const DriverLiftChart: React.FC<DriverLiftChartProps> = ({
 
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl p-6 flex flex-col flex-1">
-      <div className="mb-4">
-        <h2 className="font-display text-lg font-semibold text-[#14231F]">
-          Sentiment driver lift
-        </h2>
-        <p className="text-xs text-[#64726D] mt-0.5">
-          Compound score shift when a topic or word appears vs. when absent. Click any bar to filter reviews.
-        </p>
+      <div className="mb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-[#14231F]">
+            Sentiment driver lift
+          </h2>
+          <p className="text-xs text-[#64726D] mt-0.5">
+            Compound score shift when a topic or word appears vs. when absent. Click any bar to filter reviews.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => exportChartAsPng(chartRef.current, 'sentiment_driver_lift')}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            PNG
+          </button>
+          <button
+            type="button"
+            onClick={() => exportChartAsSvg(chartRef.current, 'sentiment_driver_lift')}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            SVG
+          </button>
+        </div>
       </div>
 
-      <div className="h-[290px] w-full flex-1">
+      <div ref={chartRef} className="h-[290px] w-full flex-1">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={drivers}

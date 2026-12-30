@@ -1,8 +1,10 @@
 import {
+  AlertRule,
   AnalysisSnapshot,
   CustomLexiconMap,
   CustomReplyTemplate,
   DensityMode,
+  ListingGoals,
   OverviewSectionVisibility,
   RawReviewRecord,
   ReviewAnnotation,
@@ -32,9 +34,54 @@ const KEYS = {
   SUPPRESSED_DUPS: 'seattle_stays_suppressed_dups_v1',
   SNAPSHOTS: 'seattle_stays_snapshots_v1',
   REPLY_TEMPLATES: 'seattle_stays_reply_templates_v1',
+  ALERT_RULES: 'seattle_stays_alert_rules_v1',
+  LISTING_GOALS: 'seattle_stays_listing_goals_v1',
+  COLLAPSED_GROUPS: 'seattle_stays_collapsed_groups_v1',
 };
 
 export const DEFAULT_REVIEW_TAGS = ['Follow-up', 'Resolved', 'Highlight'];
+
+export const DEFAULT_ALERT_RULES: AlertRule[] = [
+  {
+    id: 'rule-low-listing',
+    name: 'Low listing sentiment',
+    metric: 'listing_sentiment',
+    comparator: 'lt',
+    threshold: 0.25,
+    enabled: true,
+  },
+  {
+    id: 'rule-high-neg',
+    name: 'High negative review share',
+    metric: 'listing_negative_pct',
+    comparator: 'gt',
+    threshold: 25,
+    enabled: true,
+  },
+  {
+    id: 'rule-mismatches',
+    name: 'Mismatch spike',
+    metric: 'mismatch_count',
+    comparator: 'gte',
+    threshold: 3,
+    enabled: true,
+  },
+];
+
+export const DEFAULT_LISTING_GOALS: ListingGoals = {
+  minAvgCompound: 0.45,
+  minAvgRating: 4.5,
+  maxNegativePct: 15,
+  minPositivePct: 65,
+};
+
+export const DEFAULT_COLLAPSED_GROUPS: Record<string, boolean> = {
+  trends: false,
+  drivers: true,
+  valueAndGoals: false,
+  topicsAndClusters: false,
+  dataAndListings: true,
+};
 
 export const DEFAULT_REPLY_TEMPLATES: CustomReplyTemplate[] = [
   {
@@ -236,6 +283,15 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       Array.isArray(parsed.customReplyTemplates) && parsed.customReplyTemplates.length > 0
         ? parsed.customReplyTemplates
         : DEFAULT_REPLY_TEMPLATES,
+    alertRules: Array.isArray(parsed.alertRules) ? parsed.alertRules : DEFAULT_ALERT_RULES,
+    listingGoals:
+      parsed.listingGoals && typeof parsed.listingGoals === 'object'
+        ? { ...DEFAULT_LISTING_GOALS, ...parsed.listingGoals }
+        : DEFAULT_LISTING_GOALS,
+    collapsedGroups:
+      parsed.collapsedGroups && typeof parsed.collapsedGroups === 'object'
+        ? { ...DEFAULT_COLLAPSED_GROUPS, ...parsed.collapsedGroups }
+        : DEFAULT_COLLAPSED_GROUPS,
   };
 }
 
@@ -256,6 +312,38 @@ export function loadReplyTemplates(): CustomReplyTemplate[] {
 
 export function saveReplyTemplates(templates: CustomReplyTemplate[]): void {
   safeWrite(KEYS.REPLY_TEMPLATES, templates);
+}
+
+export function loadAlertRules(): AlertRule[] {
+  const data = safeRead<AlertRule[] | null>(KEYS.ALERT_RULES, null);
+  if (Array.isArray(data)) return data.filter((r) => r && r.id && r.name && r.metric);
+  return DEFAULT_ALERT_RULES;
+}
+
+export function saveAlertRules(rules: AlertRule[]): void {
+  safeWrite(KEYS.ALERT_RULES, rules);
+}
+
+export function loadListingGoals(): ListingGoals {
+  const data = safeRead<Partial<ListingGoals> | null>(KEYS.LISTING_GOALS, null);
+  return data && typeof data === 'object'
+    ? { ...DEFAULT_LISTING_GOALS, ...data }
+    : DEFAULT_LISTING_GOALS;
+}
+
+export function saveListingGoals(goals: ListingGoals): void {
+  safeWrite(KEYS.LISTING_GOALS, goals);
+}
+
+export function loadCollapsedGroups(): Record<string, boolean> {
+  const data = safeRead<Record<string, boolean> | null>(KEYS.COLLAPSED_GROUPS, null);
+  return data && typeof data === 'object'
+    ? { ...DEFAULT_COLLAPSED_GROUPS, ...data }
+    : DEFAULT_COLLAPSED_GROUPS;
+}
+
+export function saveCollapsedGroups(groups: Record<string, boolean>): void {
+  safeWrite(KEYS.COLLAPSED_GROUPS, groups);
 }
 
 export function loadOverviewSections(): OverviewSectionVisibility {

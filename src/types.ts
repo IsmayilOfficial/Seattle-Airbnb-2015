@@ -408,6 +408,78 @@ export interface NeighborhoodSparklineItem {
   points: Array<{ month: string; label: string; avgCompound: number; count: number }>;
 }
 
+export type AlertRuleMetric =
+  | 'listing_sentiment'
+  | 'neighborhood_sentiment'
+  | 'listing_negative_pct'
+  | 'listing_rating'
+  | 'mismatch_count';
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: AlertRuleMetric;
+  comparator: 'lt' | 'gt' | 'gte';
+  threshold: number;
+  enabled: boolean;
+}
+
+export interface TriggeredAlert {
+  ruleId: string;
+  ruleName: string;
+  subjectLabel: string;
+  subjectType: 'listing' | 'neighborhood' | 'dataset';
+  subjectId: string;
+  actualValue: number;
+  threshold: number;
+  metric: AlertRuleMetric;
+  message: string;
+}
+
+export interface ListingGoals {
+  minAvgCompound: number;
+  minAvgRating: number;
+  maxNegativePct: number;
+  minPositivePct: number;
+}
+
+export interface ComplaintCluster {
+  id: string;
+  label: string;
+  topicKey: TopicKey | 'general';
+  phrase: string;
+  count: number;
+  shareOfCriticalPct: number;
+  avgCompound: number;
+  sampleComment: string;
+  sampleListingId: string;
+  reviewIds: Array<string | number>;
+}
+
+export interface LengthScatterPoint {
+  id: string | number;
+  listingId: string;
+  wordCount: number;
+  compound: number;
+  rating: number | null;
+  sentiment: SentimentCategory;
+  excerpt: string;
+}
+
+export interface LengthCorrelationResult {
+  points: LengthScatterPoint[];
+  pearsonR: number | null;
+  avgWordsPositive: number | null;
+  avgWordsNegative: number | null;
+}
+
+export type OverviewGroupKey =
+  | 'trends'
+  | 'drivers'
+  | 'valueAndGoals'
+  | 'topicsAndClusters'
+  | 'dataAndListings';
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -426,4 +498,7 @@ export interface WorkspaceBackupPayload {
   suppressedDuplicatesByDataset?: Record<string, string[]>;
   snapshots?: AnalysisSnapshot[];
   customReplyTemplates?: CustomReplyTemplate[];
+  alertRules?: AlertRule[];
+  listingGoals?: ListingGoals;
+  collapsedGroups?: Record<string, boolean>;
 }

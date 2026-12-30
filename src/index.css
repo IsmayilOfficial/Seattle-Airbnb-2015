@@ -136,5 +136,26 @@ input[type="range"].threshold-slider::-moz-range-thumb {
     display: block !important;
     backdrop-filter: none !important;
   }
+
+  .briefing-print-deck {
+    display: block !important;
+    position: static !important;
+    background: #FFFFFF !important;
+  }
+
+  .briefing-print-slide {
+    page-break-after: always;
+    break-after: page;
+    min-height: 85vh;
+    padding: 2rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .briefing-print-slide:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }
 

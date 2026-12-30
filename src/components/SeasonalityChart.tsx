@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Download } from 'lucide-react';
+import { exportChartAsPng, exportChartAsSvg } from '../services/chartExport';
 import {
   ResponsiveContainer,
   BarChart,
@@ -24,6 +26,7 @@ export const SeasonalityChart: React.FC<SeasonalityChartProps> = ({
   thresholds,
 }) => {
   const [mode, setMode] = useState<'seasons' | 'weekdays'>('seasons');
+  const chartRef = useRef<HTMLDivElement>(null);
   const data = mode === 'seasons' ? seasons : weekdays;
   const totalDated = data.reduce((s, d) => s + d.count, 0);
 
@@ -51,33 +54,51 @@ export const SeasonalityChart: React.FC<SeasonalityChartProps> = ({
             Compare average compound polarity and review volume across {mode === 'seasons' ? 'calendar seasons' : 'days of the week'}.
           </p>
         </div>
-        <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EAECE9] shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EAECE9]">
+            <button
+              type="button"
+              onClick={() => setMode('seasons')}
+              className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                mode === 'seasons'
+                  ? 'bg-white text-[#14231F] shadow-sm'
+                  : 'text-[#475550] hover:text-[#14231F]'
+              }`}
+            >
+              Seasons
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('weekdays')}
+              className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                mode === 'weekdays'
+                  ? 'bg-white text-[#14231F] shadow-sm'
+                  : 'text-[#475550] hover:text-[#14231F]'
+              }`}
+            >
+              Day of week
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setMode('seasons')}
-            className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-              mode === 'seasons'
-                ? 'bg-white text-[#14231F] shadow-sm'
-                : 'text-[#475550] hover:text-[#14231F]'
-            }`}
+            onClick={() => exportChartAsPng(chartRef.current, `sentiment_${mode}`)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] cursor-pointer"
           >
-            Seasons
+            <Download className="w-3 h-3" />
+            PNG
           </button>
           <button
             type="button"
-            onClick={() => setMode('weekdays')}
-            className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-              mode === 'weekdays'
-                ? 'bg-white text-[#14231F] shadow-sm'
-                : 'text-[#475550] hover:text-[#14231F]'
-            }`}
+            onClick={() => exportChartAsSvg(chartRef.current, `sentiment_${mode}`)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] cursor-pointer"
           >
-            Day of week
+            <Download className="w-3 h-3" />
+            SVG
           </button>
         </div>
       </div>
 
-      <div className="h-[220px] w-full">
+      <div ref={chartRef} className="h-[220px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 16, left: -14, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#E8ECE9" vertical={false} />

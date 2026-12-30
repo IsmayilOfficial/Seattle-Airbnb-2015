@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
+import { exportChartAsPng, exportChartAsSvg } from '../services/chartExport';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -31,6 +33,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
   onSelectMonth,
 }) => {
   const [showMA, setShowMA] = useState(false);
+  const chartRef = useRef<HTMLDivElement>(null);
 
   const chartData = useMemo<TrendChartDatum[]>(() => {
     return points.map((pt, idx) => {
@@ -96,6 +99,24 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               3-mo MA
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => exportChartAsPng(chartRef.current, 'monthly_sentiment_trends')}
+            title="Download chart as PNG"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] hover:text-[#14231F] cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            PNG
+          </button>
+          <button
+            type="button"
+            onClick={() => exportChartAsSvg(chartRef.current, 'monthly_sentiment_trends')}
+            title="Download chart as SVG"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] hover:border-[#1E5B4C] text-[11px] font-medium text-[#475550] hover:text-[#14231F] cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            SVG
+          </button>
           {activeMonth && (
             <button
               type="button"
@@ -108,7 +129,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
         </div>
       </div>
 
-      <div className="h-[260px] w-full">
+      <div ref={chartRef} className="h-[260px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
             data={chartData}

@@ -1,16 +1,27 @@
-import React from 'react';
-import { Compass } from 'lucide-react';
+import React, { useState } from 'react';
+import { Compass, Copy, Check } from 'lucide-react';
 import { ExecutiveTakeaway } from '../types';
 
 interface ExecutiveTakeawayBannerProps {
   takeaway: ExecutiveTakeaway;
   onJumpToReviews?: () => void;
+  onCopyDigest?: () => void;
 }
 
 export const ExecutiveTakeawayBanner: React.FC<ExecutiveTakeawayBannerProps> = ({
   takeaway,
   onJumpToReviews,
+  onCopyDigest,
 }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!onCopyDigest) return;
+    onCopyDigest();
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
   return (
     <section className="bg-[#EEF3F1] border border-[#CFE0D9] rounded-xl px-5 py-4 space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -25,15 +36,37 @@ export const ExecutiveTakeawayBanner: React.FC<ExecutiveTakeawayBannerProps> = (
             </p>
           </div>
         </div>
-        {onJumpToReviews && (
-          <button
-            type="button"
-            onClick={onJumpToReviews}
-            className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
-          >
-            Inspect reviews →
-          </button>
-        )}
+        <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
+          {onCopyDigest && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-[#CFE0D9] hover:border-[#1E5B4C] text-[#14231F] whitespace-nowrap cursor-pointer"
+              title="Copy plain-text summary for Slack or email"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                  <span className="text-[#15803D]">Copied digest</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                  Copy digest
+                </>
+              )}
+            </button>
+          )}
+          {onJumpToReviews && (
+            <button
+              type="button"
+              onClick={onJumpToReviews}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Inspect reviews →
+            </button>
+          )}
+        </div>
       </div>
 
       {takeaway.bullets.length > 0 && (
