@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Layers, ArrowRight, CheckCircle2, Clock, CircleDot, StickyNote } from 'lucide-react';
+import { Layers, ArrowRight, CheckCircle2, Clock, CircleDot, StickyNote, ClipboardList, Check } from 'lucide-react';
 import { ClusterStatus, ClusterStatusEntry, ComplaintCluster } from '../types';
+import { buildClusterWorkOrderText } from '../services/simulatorAndUrgencyEngine';
 
 interface ComplaintClustersProps {
   clusters: ComplaintCluster[];
   clusterStatuses: Record<string, ClusterStatusEntry>;
+  listingTitleMap?: Record<string, string>;
   onUpdateClusterStatus: (clusterId: string, status: ClusterStatus, note?: string) => void;
   onSelectCluster: (cluster: ComplaintCluster) => void;
+  onCopiedWorkOrder?: (cluster: ComplaintCluster) => void;
 }
 
 const STATUS_META: Record<
@@ -33,12 +36,25 @@ const STATUS_META: Record<
 export const ComplaintClusters: React.FC<ComplaintClustersProps> = ({
   clusters,
   clusterStatuses,
+  listingTitleMap = {},
   onUpdateClusterStatus,
   onSelectCluster,
+  onCopiedWorkOrder,
 }) => {
   const [filter, setFilter] = useState<'all' | ClusterStatus>('all');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopyWorkOrder = (cluster: ComplaintCluster) => {
+    const text = buildClusterWorkOrderText(cluster, listingTitleMap);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedId(cluster.id);
+    window.setTimeout(() => setCopiedId(null), 1800);
+    onCopiedWorkOrder?.(cluster);
+  };
 
   const counts = useMemo(() => {
     const res = { open: 0, in_progress: 0, fixed: 0 };
@@ -214,18 +230,38 @@ export const ComplaintClusters: React.FC<ComplaintClustersProps> = ({
                   “{cluster.sampleComment}”
                 </p>
 
-                <div className="pt-2 border-t border-[#ECEFED] flex items-center justify-between text-[11px]">
+                <div className="pt-2 border-t border-[#ECEFED] flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="font-mono text-[#64726D] tabular-nums">
                     Mean {cluster.avgCompound > 0 ? `+${cluster.avgCompound.toFixed(2)}` : cluster.avgCompound.toFixed(2)}
                     {entry?.updatedAt ? ` · ${meta.label}` : ''}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectCluster(cluster)}
-                    className="inline-flex items-center gap-1 font-medium text-[#1E5B4C] hover:underline cursor-pointer"
-                  >
-                    Filter reviews <ArrowRight className="w-3 h-3" />
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWorkOrder(cluster)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E2E6E3] bg-white hover:border-[#1E5B4C] text-[#475550] hover:text-[#1E5B4C] font-medium cursor-pointer"
+                      title="Copy cleaner or maintenance work order"
+                    >
+                      {copiedId === cluster.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#15803D]" />
+                          <span className="text-[#15803D]">Copied order</span>
+                        </>
+                      ) : (
+                        <>
+                          <ClipboardList className="w-3 h-3" />
+                          <span>Copy work order</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCluster(cluster)}
+                      className="inline-flex items-center gap-1 font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+                    >
+                      Filter reviews <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

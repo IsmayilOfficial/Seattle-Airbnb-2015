@@ -15,9 +15,13 @@ import {
   Columns3,
   Timer,
   Send,
+  UserCheck,
+  History,
+  Plus,
 } from 'lucide-react';
 import {
   CustomReplyTemplate,
+  HandoffLogEntry,
   MismatchReview,
   ReviewAnnotation,
   ReviewRecord,
@@ -46,6 +50,8 @@ interface QueueItem {
   agingDays: number | null;
   workflowStatus: TriageWorkflowStatus;
   repliedAt?: string;
+  assignee?: string;
+  handoffLog: HandoffLogEntry[];
 }
 
 interface ActionQueueProps {
@@ -55,12 +61,15 @@ interface ActionQueueProps {
   listingTitleMap: Record<string, string>;
   topicDefinitions: TopicDefinition[];
   customTemplates: CustomReplyTemplate[];
+  coHostRoster?: string[];
   slaTargetDays?: number;
   onChangeSlaTargetDays?: (days: number) => void;
   onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
   onOpenTemplates: () => void;
   onJumpToReviews: (listingId?: string) => void;
 }
+
+const DEFAULT_ROSTER = ['Alex (Host)', 'Maya (Co-host)', 'Sam (Cleaner)', 'Jordan (Maintenance)'];
 
 export const ActionQueue: React.FC<ActionQueueProps> = ({
   reviews,
@@ -69,6 +78,7 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   listingTitleMap,
   topicDefinitions,
   customTemplates,
+  coHostRoster = DEFAULT_ROSTER,
   slaTargetDays = 3,
   onChangeSlaTargetDays,
   onUpdateAnnotation,
@@ -86,6 +96,8 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [selectedTemplateKey, setSelectedTemplateKey] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | number | null>(null);
+  const [openLogId, setOpenLogId] = useState<string | number | null>(null);
+  const [handoffDraft, setHandoffDraft] = useState('');
 
   const slaSummary = useMemo(
     () => computeResponseSlaMetrics(reviews, annotations, slaTargetDays),
@@ -134,6 +146,8 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
           agingDays: computeFollowUpAgingDays(review, ann),
           workflowStatus,
           repliedAt: ann.repliedAt,
+          assignee: ann.assignee,
+          handoffLog: ann.handoffLog ?? [],
         });
       }
     }
@@ -227,6 +241,25 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
     }
   };
 
+  const nowStamp = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+  const appendHandoffEntry = (
+    item: QueueItem,
+    action: string,
+    actor?: string,
+    extraPatch?: Partial<ReviewAnnotation>
+  ) => {
+    const entry: HandoffLogEntry = {
+      at: nowStamp(),
+      actor: actor || item.assignee || 'Host',
+      action,
+    };
+    onUpdateAnnotation(item.review.id, {
+      ...extraPatch,
+      handoffLog: [entry, ...item.handoffLog].slice(0, 20),
+    });
+  };
+
   const handleSetWorkflowStatus = (item: QueueItem, status: TriageWorkflowStatus) => {
     let nextTags = [...item.tags];
     if (status === 'resolved') {
@@ -238,7 +271,26 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
     } else {
       nextTags = nextTags.filter((t) => t !== 'Resolved');
     }
-    onUpdateAnnotation(item.review.id, { tags: nextTags, workflowStatus: status });
+    appendHandoffEntry(
+      item,
+      status === 'resolved'
+        ? 'Marked resolved'
+        : status === 'working'
+        ? 'Moved to Working'
+        : 'Moved to Open',
+      undefined,
+      { tags: nextTags, workflowStatus: status }
+    );
+  };
+
+  const handleChangeAssignee = (item: QueueItem, nextAssignee: string) => {
+    const clean = nextAssignee.trim() || undefined;
+    appendHandoffEntry(
+      item,
+      clean ? `Assigned to ${clean}` : 'Cleared assignee',
+      clean ?? 'Host',
+      { assignee: clean }
+    );
   };
 
   const handleMarkResolved = (item: QueueItem) => handleSetWorkflowStatus(item, 'resolved');
@@ -247,7 +299,12 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
 
   const handleToggleReplied = (item: QueueItem) => {
     const nextDate = item.repliedAt ? undefined : new Date().toISOString().slice(0, 10);
-    onUpdateAnnotation(item.review.id, { repliedAt: nextDate });
+    appendHandoffEntry(
+      item,
+      nextDate ? `Logged guest reply (${nextDate})` : 'Cleared reply log',
+      undefined,
+      { repliedAt: nextDate }
+    );
   };
 
   const handleExportQueueCSV = () => {
@@ -260,11 +317,13 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
       'sentiment',
       'compound',
       'queue_reasons',
+      'assignee',
       'tags',
       'starred',
       'topics',
       'comment',
       'analyst_note',
+      'handoff_count',
       'reply_draft',
     ];
 
@@ -294,11 +353,13 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         r.sentiment,
         r.compound.toFixed(4),
         escape(reasons.join('; ')),
+        escape(item.assignee ?? ''),
         escape(item.tags.join('; ')),
         item.isStarred ? 'yes' : 'no',
         escape(r.topics.map((k) => topicLabelMap[k] ?? k).join('; ')),
         escape(r.comment),
         escape(item.note),
+        item.handoffLog.length,
         escape(draft),
       ].join(',');
     });
@@ -626,6 +687,26 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
                         <p className="text-xs text-[#475550] line-clamp-3 leading-relaxed">
                           {item.review.comment}
                         </p>
+                        <div className="flex items-center gap-1.5">
+                          <UserCheck className="w-3 h-3 text-[#64726D] shrink-0" />
+                          <select
+                            aria-label="Assign co-host or cleaner"
+                            value={item.assignee ?? ''}
+                            onChange={(e) => handleChangeAssignee(item, e.target.value)}
+                            className="flex-1 text-[10px] px-1.5 py-0.5 rounded bg-[#FAFBF9] border border-[#E2E6E3] text-[#14231F] cursor-pointer"
+                          >
+                            <option value="">Unassigned</option>
+                            {Array.from(
+                              new Set(
+                                item.assignee ? [...coHostRoster, item.assignee] : coHostRoster
+                              )
+                            ).map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                         <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[#ECEFED]">
                           <div className="flex items-center gap-1">
                             {item.agingDays !== null && !item.isResolved && (
@@ -805,6 +886,99 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
                     <p className="text-sm text-[#14231F] leading-relaxed max-w-[78ch]">
                       {review.comment}
                     </p>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475550]">
+                        <UserCheck className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                        <span className="font-medium">Owner:</span>
+                        <select
+                          value={item.assignee ?? ''}
+                          onChange={(e) => handleChangeAssignee(item, e.target.value)}
+                          className="px-2 py-1 rounded-md bg-white border border-[#E2E6E3] text-[11px] text-[#14231F] cursor-pointer"
+                        >
+                          <option value="">Unassigned</option>
+                          {Array.from(
+                            new Set(
+                              item.assignee ? [...coHostRoster, item.assignee] : coHostRoster
+                            )
+                          ).map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenLogId(openLogId === review.id ? null : review.id);
+                          setHandoffDraft('');
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                          openLogId === review.id
+                            ? 'bg-[#EBF3F0] border-[#1E5B4C] text-[#1E5B4C]'
+                            : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+                        }`}
+                      >
+                        <History className="w-3 h-3" />
+                        Handoff log ({item.handoffLog.length})
+                      </button>
+                    </div>
+
+                    {openLogId === review.id && (
+                      <div className="space-y-2 p-3 rounded-lg bg-[#FAFBF9] border border-[#E2E6E3] max-w-[78ch]">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const clean = handoffDraft.trim();
+                            if (!clean) return;
+                            appendHandoffEntry(item, clean, item.assignee || 'Host');
+                            setHandoffDraft('');
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={handoffDraft}
+                            onChange={(e) => setHandoffDraft(e.target.value)}
+                            placeholder={`Log handoff step as ${item.assignee || 'Host'} (e.g. Dispatched cleaner)…`}
+                            className="flex-1 px-2.5 py-1.5 rounded-md bg-white border border-[#E2E6E3] text-xs text-[#14231F]"
+                          />
+                          <button
+                            type="submit"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#1E5B4C] hover:bg-[#16463A] text-white text-xs font-medium cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Log
+                          </button>
+                        </form>
+                        {item.handoffLog.length === 0 ? (
+                          <p className="text-[11px] text-[#64726D]">
+                            No handoff activity recorded yet. Changes to assignee, status, or manual logs appear here with timestamps.
+                          </p>
+                        ) : (
+                          <ul className="space-y-1 max-h-36 overflow-y-auto text-[11px]">
+                            {item.handoffLog.map((entry, idx) => (
+                              <li
+                                key={`${entry.at}-${idx}`}
+                                className="flex flex-wrap items-baseline justify-between gap-2 px-2 py-1 rounded bg-white border border-[#ECEFED]"
+                              >
+                                <span className="text-[#14231F]">
+                                  <strong className="font-semibold text-[#1E5B4C]">
+                                    {entry.actor}:
+                                  </strong>{' '}
+                                  {entry.action}
+                                </span>
+                                <span className="font-mono text-[10px] text-[#64726D]">
+                                  {entry.at}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
 
                     {item.note && !isNoteOpen && (
                       <p className="text-xs text-[#475550] bg-[#FAFBF9] border border-[#E2E6E3] rounded-md px-3 py-1.5 max-w-[78ch]">

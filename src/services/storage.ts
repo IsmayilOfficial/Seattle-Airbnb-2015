@@ -10,6 +10,7 @@ import {
   ListingGoals,
   OverviewMode,
   OverviewSectionVisibility,
+  PaletteMode,
   RawReviewRecord,
   ReviewAnnotation,
   ReviewFieldOverride,
@@ -52,7 +53,16 @@ const KEYS = {
   AUTO_TRIAGE_RULES: 'seattle_stays_auto_triage_rules_v1',
   SOP_ITEMS: 'seattle_stays_sop_items_v1',
   SLA_TARGET_DAYS: 'seattle_stays_sla_target_days_v1',
+  PALETTE_MODE: 'seattle_stays_palette_mode_v1',
+  COHOST_ROSTER: 'seattle_stays_cohost_roster_v1',
 };
+
+export const DEFAULT_COHOST_ROSTER: string[] = [
+  'Owner (You)',
+  'Maya (Co-host)',
+  'Apex Cleaners',
+  'FixIt Handyman',
+];
 
 export const DEFAULT_AUTO_TRIAGE_RULES: AutoTriageRule[] = [
   {
@@ -406,6 +416,11 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       typeof parsed.slaTargetDays === 'number' && parsed.slaTargetDays >= 1
         ? parsed.slaTargetDays
         : 3,
+    paletteMode: parsed.paletteMode === 'colorblind' ? 'colorblind' : 'default',
+    coHostRoster:
+      Array.isArray(parsed.coHostRoster) && parsed.coHostRoster.length > 0
+        ? parsed.coHostRoster.filter((n) => typeof n === 'string' && n.trim())
+        : DEFAULT_COHOST_ROSTER,
   };
 }
 
@@ -608,6 +623,27 @@ export function loadSlaTargetDays(): number {
 
 export function saveSlaTargetDays(days: number): void {
   safeWrite(KEYS.SLA_TARGET_DAYS, days);
+}
+
+export function loadPaletteMode(): PaletteMode {
+  const val = safeRead<PaletteMode>(KEYS.PALETTE_MODE, 'default');
+  return val === 'colorblind' ? 'colorblind' : 'default';
+}
+
+export function savePaletteMode(mode: PaletteMode): void {
+  safeWrite(KEYS.PALETTE_MODE, mode);
+}
+
+export function loadCoHostRoster(): string[] {
+  const data = safeRead<string[] | null>(KEYS.COHOST_ROSTER, null);
+  if (Array.isArray(data) && data.length > 0) {
+    return data.filter((n) => typeof n === 'string' && n.trim().length > 0);
+  }
+  return DEFAULT_COHOST_ROSTER;
+}
+
+export function saveCoHostRoster(roster: string[]): void {
+  safeWrite(KEYS.COHOST_ROSTER, roster);
 }
 
 export function clearAllLocalData(): void {

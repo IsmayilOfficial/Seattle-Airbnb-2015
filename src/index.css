@@ -306,3 +306,30 @@ html.dark .recharts-default-tooltip {
     break-after: auto;
   }
 }
+
+/* Okabe-Ito colorblind-safe & high-contrast mode */
+html.palette-cb .text-\[\#15803D\] {
+  color: #0072B2 !important;
+}
+html.palette-cb .bg-\[\#15803D\] {
+  background-color: #0072B2 !important;
+}
+html.palette-cb .border-\[\#BBF7D0\] {
+  border-color: #7DB8DA !important;
+}
+html.palette-cb .text-\[\#BE123C\] {
+  color: #C2410C !important;
+}
+html.palette-cb .bg-\[\#BE123C\] {
+  background-color: #D55E00 !important;
+}
+html.palette-cb .border-\[\#FECDD3\] {
+  border-color: #F2A97E !important;
+}
+html.palette-cb .text-\[\#B45309\] {
+  color: #9A5B00 !important;
+}
+html.palette-cb:not(.dark) .border-\[\#E2E6E3\] {
+  border-color: #BAC4BF !important;
+}
+

@@ -313,6 +313,12 @@ export interface OverviewSectionVisibility {
 
 export type TriageWorkflowStatus = 'open' | 'working' | 'resolved';
 
+export interface HandoffLogEntry {
+  at: string;
+  actor: string;
+  action: string;
+}
+
 export interface ReviewAnnotation {
   starred?: boolean;
   note?: string;
@@ -320,6 +326,8 @@ export interface ReviewAnnotation {
   followUpSince?: string;
   workflowStatus?: TriageWorkflowStatus;
   repliedAt?: string;
+  assignee?: string;
+  handoffLog?: HandoffLogEntry[];
 }
 
 export interface ReviewFieldOverride {
@@ -724,6 +732,80 @@ export interface SopChecklistItem {
   sourceClusterId?: string;
 }
 
+export type PaletteMode = 'default' | 'colorblind';
+
+export type UrgencyCategory =
+  | 'refund_risk'
+  | 'lockout_access'
+  | 'pest_hygiene'
+  | 'safety_hazard';
+
+export type UrgencySeverity = 'critical' | 'high' | 'medium';
+
+export interface UrgencySignal {
+  review: ReviewRecord;
+  listingTitle: string;
+  category: UrgencyCategory;
+  categoryLabel: string;
+  severity: UrgencySeverity;
+  matchedTerms: string[];
+}
+
+export interface UrgencySummary {
+  totalFlagged: number;
+  criticalCount: number;
+  highCount: number;
+  mediumCount: number;
+  byCategory: Record<UrgencyCategory, number>;
+  signals: UrgencySignal[];
+}
+
+export interface WhatIfSimulationInput {
+  listingId: string; // '' for portfolio-wide
+  targetTopicKeys: TopicKey[];
+  fixRatePct: number; // 25..100
+  nightlyPriceDelta: number; // -30..+60
+}
+
+export interface WhatIfSimulationResult {
+  scopeLabel: string;
+  reviewCount: number;
+  affectedNegativeCount: number;
+  fixedCount: number;
+  currentCompound: number;
+  projectedCompound: number;
+  currentNegativePct: number;
+  projectedNegativePct: number;
+  currentPositivePct: number;
+  projectedPositivePct: number;
+  currentRating: number | null;
+  projectedRating: number | null;
+  superhostBefore: 'safe' | 'watch' | 'at_risk';
+  superhostAfter: 'safe' | 'watch' | 'at_risk';
+  monthlyRevenueSaved: number;
+  monthlyPriceUpside: number;
+}
+
+export interface TopicDriftTopicMeta {
+  key: TopicKey;
+  label: string;
+  totalMentions: number;
+  deltaSharePct: number;
+}
+
+export interface TopicDriftPoint {
+  month: string;
+  label: string;
+  totalReviews: number;
+  shares: Record<string, number>;
+  sentiments: Record<string, number | null>;
+}
+
+export interface TopicDriftSeries {
+  topics: TopicDriftTopicMeta[];
+  points: TopicDriftPoint[];
+}
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -753,4 +835,6 @@ export interface WorkspaceBackupPayload {
   autoTriageRules?: AutoTriageRule[];
   sopItems?: SopChecklistItem[];
   slaTargetDays?: number;
+  paletteMode?: PaletteMode;
+  coHostRoster?: string[];
 }

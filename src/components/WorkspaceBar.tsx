@@ -24,6 +24,8 @@ import {
   Compass,
   Moon,
   Sun,
+  Settings,
+  FileCheck2,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -59,6 +61,8 @@ interface WorkspaceBarProps {
   onExportHtmlReport?: () => void;
   onOpenExportWizard?: () => void;
   onOpenTour?: () => void;
+  onOpenSettings?: () => void;
+  onOpenOwnerPacket?: () => void;
   themeMode?: ThemeMode;
   onToggleTheme?: () => void;
   canUndo?: boolean;
@@ -104,6 +108,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onExportHtmlReport,
   onOpenExportWizard,
   onOpenTour,
+  onOpenSettings,
+  onOpenOwnerPacket,
   themeMode = 'light',
   onToggleTheme,
   canUndo = false,
@@ -542,6 +548,18 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             Score
           </button>
 
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Open Workspace Settings & VADER Calibration Drawer"
+            >
+              <Settings className="w-3.5 h-3.5 text-[#1E5B4C]" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+          )}
+
           {/* Compact grouped More menu */}
           <div className="relative" ref={moreRef}>
             <button
@@ -644,6 +662,16 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#64726D]">
                   Present &amp; Export
                 </p>
+                {onOpenOwnerPacket && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onOpenOwnerPacket(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <FileCheck2 className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Owner summary packet
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => { setMoreOpen(false); onOpenBriefing(); }}

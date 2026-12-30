@@ -15,11 +15,13 @@ import {
 import {
   HistogramBin,
   ListingMetrics,
+  PaletteMode,
   ScoreRangeFilter,
   SentimentCategory,
   SentimentOverview,
   SentimentThresholds,
 } from '../types';
+import { getSentimentPalette } from '../services/palette';
 
 interface ChartsRowProps {
   overview: SentimentOverview;
@@ -32,13 +34,8 @@ interface ChartsRowProps {
   activeListingId: string;
   onSelectListing: (listingId: string) => void;
   listings: ListingMetrics[];
+  paletteMode?: PaletteMode;
 }
-
-const SENTIMENT_COLORS: Record<SentimentCategory, string> = {
-  positive: '#15803D',
-  neutral: '#D97706',
-  negative: '#BE123C',
-};
 
 export const ChartsRow: React.FC<ChartsRowProps> = ({
   overview,
@@ -51,7 +48,14 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
   activeListingId,
   onSelectListing,
   listings,
+  paletteMode = 'default',
 }) => {
+  const palette = getSentimentPalette(paletteMode);
+  const sentimentColors: Record<SentimentCategory, string> = {
+    positive: palette.positive,
+    neutral: palette.neutral,
+    negative: palette.negative,
+  };
   const pieData: Array<{ name: string; key: SentimentCategory; value: number; pct: number }> = [
     { name: 'Positive', key: 'positive', value: overview.positiveCount, pct: overview.positivePct },
     { name: 'Neutral', key: 'neutral', value: overview.neutralCount, pct: overview.neutralPct },
@@ -156,7 +160,7 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
                     return (
                       <Cell
                         key={bin.id}
-                        fill={SENTIMENT_COLORS[bin.sentiment]}
+                        fill={sentimentColors[bin.sentiment]}
                         fillOpacity={isDimmed ? 0.25 : 0.9}
                         stroke={isSelected ? '#14231F' : 'none'}
                         strokeWidth={isSelected ? 1.5 : 0}
@@ -214,7 +218,7 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
                     return (
                       <Cell
                         key={entry.key}
-                        fill={SENTIMENT_COLORS[entry.key]}
+                        fill={sentimentColors[entry.key]}
                         fillOpacity={isDimmed ? 0.25 : 0.92}
                       />
                     );
@@ -257,7 +261,7 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
                     <span
                       aria-hidden="true"
                       className="w-2.5 h-2.5 rounded-sm shrink-0"
-                      style={{ backgroundColor: SENTIMENT_COLORS[item.key] }}
+                      style={{ backgroundColor: sentimentColors[item.key] }}
                     />
                     {item.name}
                   </span>
@@ -320,7 +324,7 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
                 <ReferenceLine x={0} stroke="#CBD3CE" />
                 <ReferenceLine
                   x={thresholds.positive}
-                  stroke="#15803D"
+                  stroke={palette.positive}
                   strokeDasharray="4 4"
                   strokeOpacity={0.6}
                 />
@@ -356,10 +360,10 @@ export const ChartsRow: React.FC<ChartsRowProps> = ({
                     const isDimmed = Boolean(activeListingId) && !isSelected;
                     const fill =
                       row.avgCompound > thresholds.positive
-                        ? '#15803D'
+                        ? palette.positive
                         : row.avgCompound < thresholds.negative
-                        ? '#BE123C'
-                        : '#2B5964';
+                        ? palette.negative
+                        : palette.forecast;
                     return (
                       <Cell
                         key={row.listingId}

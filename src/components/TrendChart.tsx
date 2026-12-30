@@ -16,13 +16,15 @@ import {
   ReferenceLine,
   Cell,
 } from 'recharts';
-import { MonthlyTrendPoint, SentimentThresholds, TrendAnomaly } from '../types';
+import { MonthlyTrendPoint, PaletteMode, SentimentThresholds, TrendAnomaly } from '../types';
+import { getSentimentPalette } from '../services/palette';
 
 interface TrendChartProps {
   points: MonthlyTrendPoint[];
   thresholds: SentimentThresholds;
   activeMonth: string;
   onSelectMonth: (month: string) => void;
+  paletteMode?: PaletteMode;
 }
 
 interface TrendChartDatum {
@@ -46,7 +48,9 @@ export const TrendChart: React.FC<TrendChartProps> = ({
   thresholds,
   activeMonth,
   onSelectMonth,
+  paletteMode = 'default',
 }) => {
+  const palette = getSentimentPalette(paletteMode);
   const [showMA, setShowMA] = useState(false);
   const [showAnomalies, setShowAnomalies] = useState(true);
   const [showForecast, setShowForecast] = useState(true);
@@ -296,7 +300,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
             <ReferenceLine
               yAxisId="right"
               y={thresholds.positive}
-              stroke="#15803D"
+              stroke={palette.positive}
               strokeDasharray="4 4"
               strokeOpacity={0.45}
             />
@@ -304,7 +308,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               <ReferenceLine
                 yAxisId="left"
                 x={changePoint.label}
-                stroke="#2B5964"
+                stroke={palette.forecast}
                 strokeDasharray="4 3"
                 strokeWidth={1.5}
               />
@@ -378,7 +382,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                 return (
                   <Cell
                     key={pt.month}
-                    fill={isSelected ? '#1E5B4C' : '#B7CBC3'}
+                    fill={isSelected ? palette.accent : palette.accentMuted}
                     fillOpacity={isDimmed ? 0.3 : 0.9}
                   />
                 );
@@ -388,7 +392,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               yAxisId="right"
               type="monotone"
               dataKey="avgCompound"
-              stroke="#1E5B4C"
+              stroke={palette.accent}
               strokeWidth={2.25}
               dot={(props: { cx?: number; cy?: number; payload?: TrendChartDatum }) => {
                 const { cx, cy, payload } = props;
@@ -396,7 +400,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                   return <circle key="empty" cx={0} cy={0} r={0} />;
                 }
                 if (showAnomalies && payload.anomaly) {
-                  const color = payload.anomaly.kind === 'drop' ? '#BE123C' : '#15803D';
+                  const color = payload.anomaly.kind === 'drop' ? palette.negative : palette.positive;
                   return (
                     <g key={payload.month}>
                       <circle cx={cx} cy={cy} r={8} fill={color} fillOpacity={0.18} />
@@ -411,12 +415,12 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                     cy={cy}
                     r={3.5}
                     fill="#FFFFFF"
-                    stroke="#1E5B4C"
+                    stroke={palette.accent}
                     strokeWidth={2}
                   />
                 );
               }}
-              activeDot={{ r: 5.5, fill: '#1E5B4C', stroke: '#FFFFFF', strokeWidth: 2 }}
+              activeDot={{ r: 5.5, fill: palette.accent, stroke: '#FFFFFF', strokeWidth: 2 }}
             />
             {showForecast && forecastPoints.length > 0 && (
               <>
@@ -425,7 +429,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                   type="monotone"
                   dataKey="forecastRange"
                   stroke="none"
-                  fill="#2B5964"
+                  fill={palette.forecast}
                   fillOpacity={0.14}
                   isAnimationActive={false}
                 />
@@ -433,10 +437,10 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                   yAxisId="right"
                   type="monotone"
                   dataKey="forecast"
-                  stroke="#2B5964"
+                  stroke={palette.forecast}
                   strokeWidth={2}
                   strokeDasharray="4 4"
-                  dot={{ r: 3, fill: '#2B5964', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+                  dot={{ r: 3, fill: palette.forecast, stroke: '#FFFFFF', strokeWidth: 1.5 }}
                   isAnimationActive={false}
                 />
               </>
@@ -446,11 +450,11 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                 yAxisId="right"
                 type="monotone"
                 dataKey="maCompound"
-                stroke="#B45309"
+                stroke={palette.neutral}
                 strokeWidth={2}
                 strokeDasharray="5 4"
                 dot={false}
-                activeDot={{ r: 4, fill: '#B45309', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+                activeDot={{ r: 4, fill: palette.neutral, stroke: '#FFFFFF', strokeWidth: 1.5 }}
               />
             )}
           </ComposedChart>
@@ -460,28 +464,28 @@ export const TrendChart: React.FC<TrendChartProps> = ({
       <div className="mt-3 pt-3 border-t border-[#E2E6E3] flex flex-wrap items-center justify-between gap-2 text-xs text-[#64726D]">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-[#B7CBC3]" />
+            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: palette.accentMuted }} />
             Review volume (left axis)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="w-3 h-0.5 bg-[#1E5B4C]" />
+            <span aria-hidden="true" className="w-3 h-0.5" style={{ backgroundColor: palette.accent }} />
             Mean sentiment (right axis)
           </span>
           {showForecast && forecastPoints.length > 0 && (
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="w-3 border-t-2 border-dashed border-[#2B5964]" />
+              <span aria-hidden="true" className="w-3 border-t-2 border-dashed" style={{ borderColor: palette.forecast }} />
               3-mo forecast &amp; band (*)
             </span>
           )}
           {showAnomalies && anomalies.length > 0 && (
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-[#BE123C]" />
-              Unusual drop / <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-[#15803D]" /> spike
+              <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: palette.negative }} />
+              Unusual drop / <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: palette.positive }} /> spike
             </span>
           )}
           {showMA && (
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="w-3 border-t-2 border-dashed border-[#B45309]" />
+              <span aria-hidden="true" className="w-3 border-t-2 border-dashed" style={{ borderColor: palette.neutral }} />
               3-month moving avg
             </span>
           )}

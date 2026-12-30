@@ -18,6 +18,7 @@ import {
   NearDuplicateGroup,
   OverviewMode,
   OverviewSectionVisibility,
+  PaletteMode,
   PersonaPresetKey,
   RawReviewRecord,
   ReviewAnnotation,
@@ -74,6 +75,7 @@ import {
   clearAllLocalData,
   DEFAULT_ALERT_RULES,
   DEFAULT_AUTO_TRIAGE_RULES,
+  DEFAULT_COHOST_ROSTER,
   DEFAULT_COLLAPSED_GROUPS,
   DEFAULT_INTERVENTIONS,
   DEFAULT_LISTING_GOALS,
@@ -88,6 +90,7 @@ import {
   loadAutoTriageRules,
   loadBookmarks,
   loadClusterStatusesByDataset,
+  loadCoHostRoster,
   loadCollapsedGroups,
   loadCustomDatasets,
   loadCustomLexicon,
@@ -99,6 +102,7 @@ import {
   loadListingGoals,
   loadOverviewMode,
   loadOverviewSections,
+  loadPaletteMode,
   loadReplyTemplates,
   loadSavedQueries,
   loadSlaTargetDays,
@@ -114,6 +118,7 @@ import {
   saveAutoTriageRules,
   saveBookmarks,
   saveClusterStatusesByDataset,
+  saveCoHostRoster,
   saveCollapsedGroups,
   saveCustomDatasets,
   saveCustomLexicon,
@@ -125,6 +130,7 @@ import {
   saveListingGoals,
   saveOverviewMode,
   saveOverviewSections,
+  savePaletteMode,
   saveReplyTemplates,
   saveSavedQueries,
   saveSlaTargetDays,
@@ -228,6 +234,15 @@ import {
   computeTopicVelocity,
   matchReviewsForAutoTriage,
 } from './services/revenueOpsEngine';
+import {
+  computeSeasonalTopicDrift,
+  detectUrgencySignals,
+} from './services/simulatorAndUrgencyEngine';
+import { WhatIfSimulatorPanel } from './components/WhatIfSimulatorPanel';
+import { UrgencyDetectorPanel } from './components/UrgencyDetectorPanel';
+import { TopicDriftChart } from './components/TopicDriftChart';
+import { OwnerPacketModal } from './components/OwnerPacketModal';
+import { WorkspaceSettingsDrawer } from './components/WorkspaceSettingsDrawer';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -360,6 +375,8 @@ export function App() {
   );
   const [sopItems, setSopItems] = useState<SopChecklistItem[]>(() => loadSopItems());
   const [slaTargetDays, setSlaTargetDays] = useState<number>(() => loadSlaTargetDays());
+  const [paletteMode, setPaletteMode] = useState<PaletteMode>(() => loadPaletteMode());
+  const [coHostRoster, setCoHostRoster] = useState<string[]>(() => loadCoHostRoster());
   const [pinnedListingIds, setPinnedListingIds] = useState<string[]>([]);
   const [detailListingId, setDetailListingId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastPayload | null>(null);
@@ -419,6 +436,8 @@ export function App() {
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [isExportWizardOpen, setIsExportWizardOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isOwnerPacketOpen, setIsOwnerPacketOpen] = useState(false);
   const [scorecardListingId, setScorecardListingId] = useState<string | null>(null);
 
   // Persist updates to localStorage
@@ -531,6 +550,17 @@ export function App() {
     saveSlaTargetDays(slaTargetDays);
   }, [slaTargetDays]);
 
+  useEffect(() => {
+    savePaletteMode(paletteMode);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('palette-cb', paletteMode === 'colorblind');
+    }
+  }, [paletteMode]);
+
+  useEffect(() => {
+    saveCoHostRoster(coHostRoster);
+  }, [coHostRoster]);
+
   // Sync URL query params gently with active view & filters
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -599,6 +629,8 @@ export function App() {
         setIsTemplatesOpen(false);
         setIsExportWizardOpen(false);
         setIsTourOpen(false);
+        setIsSettingsOpen(false);
+        setIsOwnerPacketOpen(false);
         setScorecardListingId(null);
         setDetailListingId(null);
         return;
@@ -921,6 +953,16 @@ export function App() {
   const neighborhoodGapSummary = useMemo(
     () => computeNeighborhoodGaps(allNeighborhoods, topicDefinitions),
     [allNeighborhoods, topicDefinitions]
+  );
+
+  const urgencySummary = useMemo(
+    () => detectUrgencySignals(filteredReviews, listingTitleMap),
+    [filteredReviews, listingTitleMap]
+  );
+
+  const seasonalTopicDrift = useMemo(
+    () => computeSeasonalTopicDrift(reviewsForTrends, topicDefinitions),
+    [reviewsForTrends, topicDefinitions]
   );
 
   const recentCutoffDate = useMemo(() => {
@@ -1338,6 +1380,8 @@ export function App() {
     setAutoTriageRules(DEFAULT_AUTO_TRIAGE_RULES);
     setSopItems(DEFAULT_SOP_ITEMS);
     setSlaTargetDays(3);
+    setPaletteMode('default');
+    setCoHostRoster(DEFAULT_COHOST_ROSTER);
     setPinnedListingIds([]);
     setUndoPast([]);
     setUndoFuture([]);
@@ -1375,6 +1419,8 @@ export function App() {
         autoTriageRules,
         sopItems,
         slaTargetDays,
+        paletteMode,
+        coHostRoster,
       }),
     [
       thresholds,
@@ -1403,6 +1449,8 @@ export function App() {
       autoTriageRules,
       sopItems,
       slaTargetDays,
+      paletteMode,
+      coHostRoster,
     ]
   );
 
@@ -1441,6 +1489,8 @@ export function App() {
     if (payload.autoTriageRules) setAutoTriageRules(payload.autoTriageRules);
     if (payload.sopItems) setSopItems(payload.sopItems);
     if (typeof payload.slaTargetDays === 'number') setSlaTargetDays(payload.slaTargetDays);
+    if (payload.paletteMode) setPaletteMode(payload.paletteMode);
+    if (payload.coHostRoster) setCoHostRoster(payload.coHostRoster);
     setFilters(EMPTY_FILTERS);
     showToast('Restored workspace backup');
   }, [showToast]);
@@ -2144,6 +2194,31 @@ export function App() {
     showToast(`Added ${additions.length} SOP check${additions.length === 1 ? '' : 's'} from clusters`);
   }, [complaintClusters, sopItems, showToast]);
 
+  const handleEscalateUrgentReviews = useCallback(
+    (reviewIds: Array<string | number>, label: string) => {
+      const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      handleBulkUpdateAnnotations(
+        reviewIds,
+        (existing) => {
+          const tags = new Set(existing.tags ?? []);
+          tags.add('Follow-up');
+          tags.delete('Resolved');
+          const nextLog = [
+            { at: stamp, actor: 'Urgency Detector', action: 'Escalated to Follow-up queue' },
+            ...(existing.handoffLog ?? []),
+          ].slice(0, 20);
+          return {
+            tags: Array.from(tags),
+            workflowStatus: 'open',
+            handoffLog: nextLog,
+          };
+        },
+        `Escalated ${label} to Triage queue`
+      );
+    },
+    [handleBulkUpdateAnnotations]
+  );
+
   const handleToggleGroup = useCallback((groupId: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   }, []);
@@ -2212,6 +2287,8 @@ export function App() {
           onExportHtmlReport={handleExportHtmlReport}
           onOpenExportWizard={() => setIsExportWizardOpen(true)}
           onOpenTour={() => setIsTourOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenOwnerPacket={() => setIsOwnerPacketOpen(true)}
           themeMode={themeMode}
           onToggleTheme={handleToggleTheme}
           canUndo={undoPast.length > 0}
@@ -2317,6 +2394,15 @@ export function App() {
               />
             )}
 
+            {(showExecSection || showOpsSection) && (
+              <UrgencyDetectorPanel
+                summary={urgencySummary}
+                annotations={activeAnnotations}
+                onInspectReviewListing={handleFilterListingReviews}
+                onEscalateToTriage={handleEscalateUrgentReviews}
+              />
+            )}
+
             {showExecSection && overviewSections.distribution && (
               <ChartsRow
                 overview={overview}
@@ -2329,6 +2415,7 @@ export function App() {
                 activeListingId={filters.listingId}
                 onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
                 listings={allListings}
+                paletteMode={paletteMode}
               />
             )}
 
@@ -2403,8 +2490,15 @@ export function App() {
                     thresholds={thresholds}
                     activeMonth={filters.month}
                     onSelectMonth={(month) => handleUpdateFilters({ month })}
+                    paletteMode={paletteMode}
                   />
                 )}
+
+                <TopicDriftChart
+                  drift={seasonalTopicDrift}
+                  paletteMode={paletteMode}
+                  onSelectTopic={(topic) => handleUpdateFilters({ topic })}
+                />
 
                 {overviewSections.sparklines && neighborhoodSparklines.length > 0 && (
                   <NeighborhoodSparklines
@@ -2553,6 +2647,14 @@ export function App() {
                   <PricingElasticityPanel summary={pricingElasticity} />
                 )}
 
+                <WhatIfSimulatorPanel
+                  reviews={filteredReviews}
+                  listings={allListings}
+                  topicDefinitions={topicDefinitions}
+                  thresholds={thresholds}
+                  onOpenScorecard={(id) => setScorecardListingId(id)}
+                />
+
                 <ListingGoalsPanel
                   listings={allListings}
                   goals={listingGoals}
@@ -2612,8 +2714,12 @@ export function App() {
                 <ComplaintClusters
                   clusters={complaintClusters}
                   clusterStatuses={activeClusterStatuses}
+                  listingTitleMap={listingTitleMap}
                   onUpdateClusterStatus={handleUpdateClusterStatus}
                   onSelectCluster={handleSelectComplaintCluster}
+                  onCopiedWorkOrder={(cluster) =>
+                    showToast(`Copied cleaner work order for "${cluster.phrase}"`)
+                  }
                 />
 
                 {(overviewSections.topicCoOccurrence || overviewSections.phraseContrast) && (
@@ -2847,6 +2953,7 @@ export function App() {
             listingTitleMap={listingTitleMap}
             topicDefinitions={topicDefinitions}
             customTemplates={customReplyTemplates}
+            coHostRoster={coHostRoster}
             slaTargetDays={slaTargetDays}
             onChangeSlaTargetDays={(days) => {
               setSlaTargetDays(days);
@@ -3094,6 +3201,54 @@ export function App() {
         changePoint={detectedChangePoint}
         onSelectTab={setActiveTab}
         onOpenBriefing={() => setIsBriefingOpen(true)}
+      />
+
+      <WorkspaceSettingsDrawer
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        thresholds={thresholds}
+        onChangeThresholds={setThresholds}
+        reviews={datasetReviews}
+        listingTitleMap={listingTitleMap}
+        themeMode={themeMode}
+        onToggleTheme={handleToggleTheme}
+        paletteMode={paletteMode}
+        onChangePaletteMode={(mode) => {
+          setPaletteMode(mode);
+          showToast(
+            mode === 'colorblind'
+              ? 'Colorblind-safe Okabe-Ito chart palette enabled'
+              : 'Default botanical palette enabled',
+            { tone: 'info' }
+          );
+        }}
+        density={density}
+        onToggleDensity={() =>
+          setDensity((prev) => (prev === 'comfortable' ? 'compact' : 'comfortable'))
+        }
+        coHostRoster={coHostRoster}
+        onChangeCoHostRoster={setCoHostRoster}
+        lexiconCount={Object.keys(customLexicon).length}
+        topicCount={topicDefinitions.length}
+        onOpenTopics={() => setIsTopicModalOpen(true)}
+        onOpenLexicon={() => setIsLexiconOpen(true)}
+        onOpenTemplates={() => setIsTemplatesOpen(true)}
+        onOpenCustomizeOverview={() => setIsOverviewConfigOpen(true)}
+        onOpenImporter={() => setIsImporterOpen(true)}
+        onOpenBackup={() => setIsBackupOpen(true)}
+      />
+
+      <OwnerPacketModal
+        isOpen={isOwnerPacketOpen}
+        onClose={() => setIsOwnerPacketOpen(false)}
+        listings={allListings}
+        reviews={datasetReviews}
+        topicDefinitions={topicDefinitions}
+        thresholds={thresholds}
+        riskListings={revenueRiskSummary.listings}
+        sopItems={sopItems}
+        listingTitleMap={listingTitleMap}
+        datasetLabel={datasetLabel}
       />
 
       <MobileBottomNav
