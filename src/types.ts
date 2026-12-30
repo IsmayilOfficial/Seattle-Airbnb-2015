@@ -214,6 +214,16 @@ export interface HostMetric {
   negativePct: number;
 }
 
+export interface ListingBaselineDeltas {
+  neighborhoodName: string;
+  hoodSentimentDelta: number | null;
+  citySentimentDelta: number;
+  hoodRatingDelta: number | null;
+  cityRatingDelta: number | null;
+  hoodPriceDelta: number | null;
+  cityPriceDelta: number | null;
+}
+
 export interface ListingScorecard {
   listing: ListingMetrics;
   grade: string;
@@ -222,6 +232,7 @@ export interface ListingScorecard {
   watchouts: string[];
   topPhrases: string[];
   mismatchCount: number;
+  baselines?: ListingBaselineDeltas;
 }
 
 export type DensityMode = 'comfortable' | 'compact';
@@ -282,6 +293,7 @@ export interface DataHealthIssue {
 }
 
 export interface OverviewSectionVisibility {
+  executiveTakeaway: boolean;
   metrics: boolean;
   distribution: boolean;
   mapAndRatings: boolean;
@@ -292,8 +304,49 @@ export interface OverviewSectionVisibility {
   valueAndMismatches: boolean;
   breakdowns: boolean;
   topics: boolean;
+  topicCoOccurrence: boolean;
+  phraseContrast: boolean;
   listingsAndKeywords: boolean;
   healthAudit: boolean;
+}
+
+export interface ReviewAnnotation {
+  starred?: boolean;
+  note?: string;
+  tags?: string[];
+}
+
+export interface ReviewFieldOverride {
+  rating?: number | null;
+  date?: string;
+}
+
+export type CustomLexiconMap = Record<string, number>; // word -> override score (-1.0 to +1.0)
+
+export interface TopicCoOccurrenceCell {
+  rowKey: TopicKey;
+  colKey: TopicKey;
+  count: number;
+  pctOfRow: number;
+  avgCompound: number | null;
+}
+
+export interface TopicCoOccurrenceMatrix {
+  topics: Array<{ key: TopicKey; label: string; total: number }>;
+  cells: TopicCoOccurrenceCell[][];
+  maxOffDiagonal: number;
+}
+
+export interface PhraseContrastItem {
+  phrase: string;
+  count: number;
+  avgCompound: number;
+  side: 'positive' | 'negative';
+}
+
+export interface ExecutiveTakeaway {
+  headline: string;
+  bullets: Array<{ label: string; detail: string; tone: 'positive' | 'neutral' | 'warning' }>;
 }
 
 export interface ActiveFilters {
@@ -301,12 +354,15 @@ export interface ActiveFilters {
   listingId: string;
   neighborhood: string;
   topic: TopicKey | '';
+  topicB: TopicKey | '';
   keyword: string;
   month: string;
   dateFrom: string;
   dateTo: string;
   rating: number | null;
   mismatchOnly: boolean;
+  starredOnly: boolean;
+  tag: string;
   scoreRange: ScoreRangeFilter | null;
   search: string;
 }
@@ -329,6 +385,9 @@ export interface WorkspaceBackupPayload {
   bookmarks: SavedBookmark[];
   density: DensityMode;
   overviewSections?: OverviewSectionVisibility;
+  annotationsByDataset?: Record<string, Record<string, ReviewAnnotation>>;
+  fieldOverridesByDataset?: Record<string, Record<string, ReviewFieldOverride>>;
+  customLexicon?: CustomLexiconMap;
+  customTags?: string[];
+  suppressedDuplicatesByDataset?: Record<string, string[]>;
 }
-
-

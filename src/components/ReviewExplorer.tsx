@@ -9,10 +9,19 @@ import {
   Trash2,
   Check,
   X,
+  Star,
+  MessageSquareText,
+  StickyNote,
+  Copy,
+  Tag,
+  Plus,
+  CalendarDays,
 } from 'lucide-react';
 import {
   ActiveFilters,
   DensityMode,
+  ReviewAnnotation,
+  ReviewFieldOverride,
   ReviewRecord,
   SentimentCategory,
   SentimentThresholds,
@@ -20,6 +29,7 @@ import {
   TopicKey,
 } from '../types';
 import { buildHighlightTokens } from '../services/textAnalytics';
+import { generateHostReplyDraft, ReplyTone } from '../services/replyTemplates';
 
 interface ReviewExplorerProps {
   reviews: ReviewRecord[];
@@ -38,6 +48,11 @@ interface ReviewExplorerProps {
   ) => void;
   onDeleteLocalReview: (id: string | number) => void;
   onBulkDeleteLocalReviews: (ids: Array<string | number>) => void;
+  annotations: Record<string, ReviewAnnotation>;
+  customTags: string[];
+  onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
+  onAddCustomTag: (tag: string) => void;
+  onUpdateFieldOverride: (reviewId: string | number, patch: ReviewFieldOverride) => void;
 }
 
 export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
@@ -54,6 +69,11 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   onEditLocalReview,
   onDeleteLocalReview,
   onBulkDeleteLocalReviews,
+  annotations,
+  customTags,
+  onUpdateAnnotation,
+  onAddCustomTag,
+  onUpdateFieldOverride,
 }) => {
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
@@ -66,6 +86,25 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const [editRating, setEditRating] = useState('');
   const [editName, setEditName] = useState('');
 
+  // Inline rating/date edit for ANY review
+  const [editingMetaId, setEditingMetaId] = useState<string | number | null>(null);
+  const [metaRating, setMetaRating] = useState('');
+  const [metaDate, setMetaDate] = useState('');
+
+  // Private analyst note state
+  const [openNoteId, setOpenNoteId] = useState<string | number | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+
+  // Host reply template draft state
+  const [openReplyId, setOpenReplyId] = useState<string | number | null>(null);
+  const [replyTone, setReplyTone] = useState<ReplyTone>('warm');
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyCopiedId, setReplyCopiedId] = useState<string | number | null>(null);
+
+  // Tag popover creation state
+  const [openTagMenuId, setOpenTagMenuId] = useState<string | number | null>(null);
+  const [newTagInput, setNewTagInput] = useState('');
+
   const pageSize = density === 'compact' ? 18 : 12;
   const rowPadding = density === 'compact' ? 'px-5 py-2.5' : 'px-6 py-4';
 
@@ -77,10 +116,15 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
     filters.listingId,
     filters.neighborhood,
     filters.topic,
+    filters.topicB,
     filters.keyword,
     filters.month,
+    filters.dateFrom,
+    filters.dateTo,
     filters.rating,
     filters.mismatchOnly,
+    filters.starredOnly,
+    filters.tag,
     filters.scoreRange,
     filters.search,
   ]);
@@ -177,21 +221,30 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
       'compound',
       'sentiment',
       'topics',
+      'starred',
+      'tags',
+      'analyst_note',
     ];
-    const rows = rowsToExport.map((r) => [
-      r.id,
-      `"${r.listingId.replace(/"/g, '""')}"`,
-      `"${(listingTitleMap[r.listingId] ?? r.listingId).replace(/"/g, '""')}"`,
-      r.date ?? '',
-      r.rating ?? '',
-      `"${r.comment.replace(/"/g, '""')}"`,
-      r.positive,
-      r.neutral,
-      r.negative,
-      r.compound,
-      r.sentiment,
-      `"${r.topics.map((k) => topicLabelMap[k] ?? k).join('; ')}"`,
-    ]);
+    const rows = rowsToExport.map((r) => {
+      const ann = annotations[String(r.id)];
+      return [
+        r.id,
+        `"${r.listingId.replace(/"/g, '""')}"`,
+        `"${(listingTitleMap[r.listingId] ?? r.listingId).replace(/"/g, '""')}"`,
+        r.date ?? '',
+        r.rating ?? '',
+        `"${r.comment.replace(/"/g, '""')}"`,
+        r.positive,
+        r.neutral,
+        r.negative,
+        r.compound,
+        r.sentiment,
+        `"${r.topics.map((k) => topicLabelMap[k] ?? k).join('; ')}"`,
+        ann?.starred ? 'yes' : 'no',
+        `"${(ann?.tags ?? []).join('; ')}"`,
+        `"${(ann?.note ?? '').replace(/"/g, '""')}"`,
+      ];
+    });
     const csv = [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -246,14 +299,14 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
       </div>
 
       {/* Filter toolbar */}
-      <div className="px-6 py-4 bg-[#FAFBFA] border-b border-[#E2E6E3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+      <div className="px-6 py-4 bg-[#FAFBFA] border-b border-[#E2E6E3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
         <div className="relative lg:col-span-2">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64726D]" />
           <input
             type="text"
             value={filters.search}
             onChange={(e) => onUpdateFilters({ search: e.target.value })}
-            placeholder="Search text, listing, or guest…"
+            placeholder="Search text, listing, guest, or notes…"
             className="w-full pl-9 pr-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] placeholder-[#64726D] focus:border-[#1E5B4C]"
           />
         </div>
@@ -276,7 +329,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           aria-label="Filter by topic"
           value={filters.topic}
           onChange={(e) =>
-            onUpdateFilters({ topic: e.target.value as TopicKey | '' })
+            onUpdateFilters({ topic: e.target.value as TopicKey | '', topicB: '' })
           }
           className="px-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
         >
@@ -290,10 +343,39 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
 
         <div className="flex gap-2">
           <select
+            aria-label="Filter by tag"
+            value={filters.tag}
+            onChange={(e) => onUpdateFilters({ tag: e.target.value })}
+            className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+          >
+            <option value="">All tags</option>
+            {customTags.map((tg) => (
+              <option key={tg} value={tg}>
+                {tg}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => onUpdateFilters({ starredOnly: !filters.starredOnly })}
+            title="Show starred reviews only"
+            className={`px-2.5 py-2 rounded-lg border text-xs inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+              filters.starredOnly
+                ? 'bg-[#FFFBEB] border-[#F59E0B] text-[#B45309]'
+                : 'bg-white border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+            }`}
+          >
+            <Star className={`w-3.5 h-3.5 ${filters.starredOnly ? 'fill-[#F59E0B]' : ''}`} />
+          </button>
+        </div>
+
+        <div className="flex gap-2">
+          <select
             aria-label="Filter by listing"
             value={filters.listingId}
             onChange={(e) => onUpdateFilters({ listingId: e.target.value })}
-            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+            className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
           >
             <option value="">All listings</option>
             {allListingIds.map((id) => (
@@ -307,7 +389,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             aria-label="Sort reviews"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="px-2.5 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+            className="px-2 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
           >
             <option value="highest">Highest</option>
             <option value="lowest">Lowest</option>
@@ -410,9 +492,20 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           </div>
         ) : (
           paginated.map((review) => {
+            const annKey = String(review.id);
+            const ann = annotations[annKey] ?? {};
+            const isStarred = Boolean(ann.starred);
+            const reviewTags = ann.tags ?? [];
+            const hasNote = Boolean(ann.note?.trim());
+
             const isLocal = localReviewIds.has(review.id);
             const isEditing = editingId === review.id;
+            const isEditingMeta = editingMetaId === review.id;
+            const isNoteOpen = openNoteId === review.id;
+            const isReplyOpen = openReplyId === review.id;
+            const isTagMenuOpen = openTagMenuId === review.id;
             const isChecked = selectedIds.has(review.id);
+
             const labelColor =
               review.sentiment === 'positive'
                 ? 'text-[#15803D]'
@@ -430,6 +523,25 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                 ? buildHighlightTokens(review.comment, topicDefinitions)
                 : null;
 
+            const toggleReviewTag = (tg: string) => {
+              const next = reviewTags.includes(tg)
+                ? reviewTags.filter((x) => x !== tg)
+                : [...reviewTags, tg];
+              onUpdateAnnotation(review.id, { tags: next });
+            };
+
+            const openReplyDraft = (tone: ReplyTone) => {
+              setReplyTone(tone);
+              setOpenReplyId(review.id);
+              setReplyDraft(
+                generateHostReplyDraft({
+                  review,
+                  listingTitle: listingTitleMap[review.listingId] ?? review.listingId,
+                  tone,
+                })
+              );
+            };
+
             return (
               <article
                 key={review.id}
@@ -437,7 +549,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                   isChecked ? 'bg-[#EBF3F0]/50' : 'hover:bg-[#FAFBFA]'
                 }`}
               >
-                <div className="pt-0.5 shrink-0">
+                <div className="pt-0.5 flex flex-col items-center gap-2 shrink-0">
                   <input
                     type="checkbox"
                     checked={isChecked}
@@ -445,6 +557,19 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                     aria-label={`Select review ${review.id}`}
                     className="accent-[#1E5B4C] cursor-pointer"
                   />
+                  <button
+                    type="button"
+                    onClick={() => onUpdateAnnotation(review.id, { starred: !isStarred })}
+                    aria-label={isStarred ? 'Unstar review' : 'Star review'}
+                    title={isStarred ? 'Remove star' : 'Star for review triage'}
+                    className="cursor-pointer text-[#B8C2BD] hover:text-[#D97706]"
+                  >
+                    <Star
+                      className={`w-3.5 h-3.5 ${
+                        isStarred ? 'text-[#D97706] fill-[#F59E0B]' : ''
+                      }`}
+                    />
+                  </button>
                 </div>
 
                 <div className="flex-1 min-w-0">
@@ -489,7 +614,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                       )}
                     </div>
 
-                    <div className="text-xs font-mono shrink-0 flex items-center gap-3 tabular-nums">
+                    <div className="text-xs font-mono shrink-0 flex items-center gap-2.5 tabular-nums">
                       <span className="text-[#64726D] hidden sm:inline">
                         pos {review.positive.toFixed(2)} · neu {review.neutral.toFixed(2)} · neg{' '}
                         {review.negative.toFixed(2)}
@@ -504,7 +629,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                             onClick={() => startEditing(review)}
                             aria-label="Edit saved review"
                             className="p-1 text-[#64726D] hover:text-[#1E5B4C] cursor-pointer"
-                            title="Edit review"
+                            title="Edit review text"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -606,6 +731,304 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                           })
                         : review.comment}
                     </p>
+                  )}
+
+                  {/* Active triage tags & quiet action row */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                    {reviewTags.map((tg) => (
+                      <button
+                        key={tg}
+                        type="button"
+                        onClick={() => toggleReviewTag(tg)}
+                        title="Click to remove tag"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-medium cursor-pointer ${
+                          tg === 'Follow-up'
+                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                            : tg === 'Resolved'
+                            ? 'bg-[#ECFDF3] border-[#BBF7D0] text-[#15803D]'
+                            : 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
+                        }`}
+                      >
+                        {tg}
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    ))}
+
+                    <div className="flex flex-wrap items-center gap-3 text-[#64726D]">
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenTagMenuId(isTagMenuOpen ? null : review.id)
+                          }
+                          className="inline-flex items-center gap-1 hover:text-[#1E5B4C] cursor-pointer"
+                        >
+                          <Tag className="w-3 h-3" />
+                          Tag
+                        </button>
+                        {isTagMenuOpen && (
+                          <div className="absolute left-0 mt-1.5 w-48 bg-white border border-[#E2E6E3] rounded-lg shadow-lg p-2 z-20 space-y-1.5">
+                            {customTags.map((tg) => {
+                              const active = reviewTags.includes(tg);
+                              return (
+                                <button
+                                  key={tg}
+                                  type="button"
+                                  onClick={() => toggleReviewTag(tg)}
+                                  className={`w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between cursor-pointer ${
+                                    active
+                                      ? 'bg-[#EBF3F0] text-[#1E5B4C] font-medium'
+                                      : 'hover:bg-[#F6F7F5] text-[#14231F]'
+                                  }`}
+                                >
+                                  {tg}
+                                  {active && <Check className="w-3 h-3" />}
+                                </button>
+                              );
+                            })}
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const clean = newTagInput.trim();
+                                if (!clean) return;
+                                onAddCustomTag(clean);
+                                if (!reviewTags.includes(clean)) {
+                                  onUpdateAnnotation(review.id, {
+                                    tags: [...reviewTags, clean],
+                                  });
+                                }
+                                setNewTagInput('');
+                              }}
+                              className="flex gap-1 pt-1 border-t border-[#ECEFED]"
+                            >
+                              <input
+                                type="text"
+                                value={newTagInput}
+                                onChange={(e) => setNewTagInput(e.target.value)}
+                                placeholder="New tag…"
+                                className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-[#F6F7F5] border border-[#E2E6E3] rounded"
+                              />
+                              <button
+                                type="submit"
+                                className="p-1 rounded bg-[#1E5B4C] text-white cursor-pointer"
+                                aria-label="Add tag"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </form>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isNoteOpen) {
+                            setOpenNoteId(null);
+                          } else {
+                            setOpenNoteId(review.id);
+                            setNoteDraft(ann.note ?? '');
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 cursor-pointer ${
+                          hasNote ? 'text-[#1E5B4C] font-medium' : 'hover:text-[#1E5B4C]'
+                        }`}
+                      >
+                        <StickyNote className="w-3 h-3" />
+                        {hasNote ? 'Note saved' : 'Add note'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isReplyOpen) {
+                            setOpenReplyId(null);
+                          } else {
+                            const defaultTone: ReplyTone =
+                              review.sentiment === 'negative' ? 'recovery' : 'warm';
+                            openReplyDraft(defaultTone);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-[#1E5B4C] cursor-pointer"
+                      >
+                        <MessageSquareText className="w-3 h-3" />
+                        Reply draft
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingMeta) {
+                            setEditingMetaId(null);
+                          } else {
+                            setEditingMetaId(review.id);
+                            setMetaRating(
+                              typeof review.rating === 'number' ? String(Math.round(review.rating)) : ''
+                            );
+                            setMetaDate(review.date ? review.date.slice(0, 10) : '');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-[#1E5B4C] cursor-pointer"
+                      >
+                        <CalendarDays className="w-3 h-3" />
+                        Edit rating/date
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Saved note preview when collapsed */}
+                  {hasNote && !isNoteOpen && (
+                    <p className="mt-2 text-xs text-[#475550] bg-[#FAFBF9] border border-[#E2E6E3] rounded-md px-3 py-1.5 max-w-[78ch]">
+                      <span className="font-semibold text-[#14231F]">Analyst note:</span>{' '}
+                      {ann.note}
+                    </p>
+                  )}
+
+                  {/* Inline rating & date editor for any review */}
+                  {isEditingMeta && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs max-w-[78ch]">
+                      <label className="inline-flex items-center gap-1.5 text-[#475550]">
+                        Rating
+                        <select
+                          value={metaRating}
+                          onChange={(e) => setMetaRating(e.target.value)}
+                          className="px-2 py-1 rounded bg-white border border-[#E2E6E3] text-[#14231F]"
+                        >
+                          <option value="">Unrated</option>
+                          <option value="5">5★</option>
+                          <option value="4">4★</option>
+                          <option value="3">3★</option>
+                          <option value="2">2★</option>
+                          <option value="1">1★</option>
+                        </select>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[#475550]">
+                        Date
+                        <input
+                          type="date"
+                          value={metaDate}
+                          onChange={(e) => setMetaDate(e.target.value)}
+                          className="px-2 py-1 rounded bg-white border border-[#E2E6E3] text-[#14231F] font-mono"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateFieldOverride(review.id, {
+                            rating: metaRating ? Number(metaRating) : null,
+                            date: metaDate || undefined,
+                          });
+                          setEditingMetaId(null);
+                        }}
+                        className="px-3 py-1 rounded bg-[#1E5B4C] text-white font-medium cursor-pointer"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingMetaId(null)}
+                        className="text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Private analyst note editor */}
+                  {isNoteOpen && (
+                    <div className="mt-2.5 space-y-2 p-3 rounded-lg bg-[#FAFBF9] border border-[#CFE0D9] max-w-[78ch]">
+                      <textarea
+                        rows={2}
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        placeholder="Add private triage notes (stored locally in your browser)…"
+                        className="w-full p-2 rounded-md bg-white border border-[#E2E6E3] text-xs text-[#14231F]"
+                      />
+                      <div className="flex items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateAnnotation(review.id, { note: noteDraft.trim() });
+                            setOpenNoteId(null);
+                          }}
+                          className="px-3 py-1 rounded bg-[#1E5B4C] text-white font-medium cursor-pointer"
+                        >
+                          Save note
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpenNoteId(null)}
+                          className="text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Local template-based host reply draft panel */}
+                  {isReplyOpen && (
+                    <div className="mt-2.5 space-y-2.5 p-3.5 rounded-lg bg-[#F4F7F6] border border-[#CFE0D9] max-w-[78ch]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#14231F]">
+                          Host reply template (editable)
+                        </span>
+                        <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-white border border-[#DCE4E1]">
+                          {(['warm', 'concise', 'recovery'] as ReplyTone[]).map((tone) => (
+                            <button
+                              key={tone}
+                              type="button"
+                              onClick={() => openReplyDraft(tone)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize cursor-pointer ${
+                                replyTone === tone
+                                  ? 'bg-[#1E5B4C] text-white'
+                                  : 'text-[#475550] hover:text-[#14231F]'
+                              }`}
+                            >
+                              {tone}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        className="w-full p-2.5 rounded-md bg-white border border-[#DCE4E1] text-xs text-[#14231F] leading-relaxed"
+                      />
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setOpenReplyId(null)}
+                          className="text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                        >
+                          Close
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (navigator.clipboard && navigator.clipboard.writeText) {
+                              navigator.clipboard.writeText(replyDraft).catch(() => {});
+                            }
+                            setReplyCopiedId(review.id);
+                            window.setTimeout(() => setReplyCopiedId(null), 1800);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1E5B4C] hover:bg-[#16463A] text-white font-medium cursor-pointer"
+                        >
+                          {replyCopiedId === review.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              Copied draft
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy reply
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               </article>

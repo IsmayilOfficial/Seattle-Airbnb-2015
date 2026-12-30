@@ -34,6 +34,7 @@ interface CommandPaletteProps {
   onOpenReport: () => void;
   onOpenBackup: () => void;
   onOpenTopics: () => void;
+  onOpenLexicon: () => void;
   onOpenCustomizeOverview: () => void;
   onShareView: () => void;
   onOpenShortcuts: () => void;
@@ -56,6 +57,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenReport,
   onOpenBackup,
   onOpenTopics,
+  onOpenLexicon,
   onOpenCustomizeOverview,
   onShareView,
   onOpenShortcuts,
@@ -79,6 +81,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'act-score', group: 'Actions', label: 'Score a review live', subtitle: 'Open VADER sandbox drawer', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenSandbox },
       { id: 'act-report', group: 'Actions', label: 'Open printable summary report', subtitle: 'PDF & inline charts', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenReport },
       { id: 'act-topics', group: 'Actions', label: 'Customize topics & keywords', subtitle: 'Add or edit topic lists', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenTopics },
+      { id: 'act-lexicon', group: 'Actions', label: 'Custom VADER lexicon overrides', subtitle: 'Tune hospitality word scores', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenLexicon },
       { id: 'act-backup', group: 'Actions', label: 'Backup or restore workspace (JSON)', subtitle: 'Export/import local data', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenBackup },
       { id: 'act-layout', group: 'Actions', label: 'Customize overview layout', subtitle: 'Show or hide dashboard sections', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenCustomizeOverview },
       { id: 'act-share', group: 'Actions', label: 'Copy shareable view link', subtitle: 'URL synced with active filters & tab', icon: <Zap className="w-3.5 h-3.5" />, action: onShareView },
@@ -150,6 +153,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenSandbox,
     onOpenReport,
     onOpenTopics,
+    onOpenLexicon,
     onOpenBackup,
     onOpenCustomizeOverview,
     onShareView,

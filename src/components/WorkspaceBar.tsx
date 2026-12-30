@@ -13,6 +13,7 @@ import {
   Rows3,
   Share2,
   LayoutGrid,
+  BookOpenCheck,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -38,6 +39,8 @@ interface WorkspaceBarProps {
   onOpenReport: () => void;
   onOpenCommand: () => void;
   onOpenCustomizeOverview: () => void;
+  onOpenLexicon: () => void;
+  lexiconOverrideCount: number;
   onShareView: () => void;
   shareCopied: boolean;
   density: DensityMode;
@@ -69,6 +72,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onOpenReport,
   onOpenCommand,
   onOpenCustomizeOverview,
+  onOpenLexicon,
+  lexiconOverrideCount,
   onShareView,
   shareCopied,
   density,
@@ -113,12 +118,15 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
     Boolean(filters.listingId) ||
     Boolean(filters.neighborhood) ||
     Boolean(filters.topic) ||
+    Boolean(filters.topicB) ||
     Boolean(filters.keyword) ||
     Boolean(filters.month) ||
     Boolean(filters.dateFrom) ||
     Boolean(filters.dateTo) ||
     filters.rating !== null ||
     filters.mismatchOnly ||
+    filters.starredOnly ||
+    Boolean(filters.tag) ||
     Boolean(filters.scoreRange) ||
     Boolean(filters.search.trim());
 
@@ -470,6 +478,23 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
 
           <button
             type="button"
+            onClick={onOpenLexicon}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              lexiconOverrideCount > 0
+                ? 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
+                : 'bg-white border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F]'
+            }`}
+            title="Tune custom VADER domain word scores"
+          >
+            <BookOpenCheck className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Lexicon</span>
+            {lexiconOverrideCount > 0 && (
+              <span className="font-mono text-[11px]">({lexiconOverrideCount})</span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenCustomizeOverview}
             className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Show or hide Overview sections"
@@ -609,10 +634,38 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             {filters.topic && (
               <button
                 type="button"
-                onClick={() => onUpdateFilters({ topic: '' })}
+                onClick={() => onUpdateFilters({ topic: '', topicB: '' })}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
               >
-                Topic: <strong>{topicLabel}</strong>
+                Topic:{' '}
+                <strong>
+                  {topicLabel}
+                  {filters.topicB
+                    ? ` + ${topicDefinitions.find((t) => t.key === filters.topicB)?.label ?? filters.topicB}`
+                    : ''}
+                </strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {filters.starredOnly && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ starredOnly: false })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
+              >
+                <strong>Starred only</strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {filters.tag && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ tag: '' })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
+              >
+                Tag: <strong>{filters.tag}</strong>
                 <X className="w-3 h-3 text-[#64726D]" />
               </button>
             )}

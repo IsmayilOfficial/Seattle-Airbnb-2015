@@ -5,13 +5,19 @@ import { DataHealthIssue } from '../types';
 interface DataHealthPanelProps {
   issues: DataHealthIssue[];
   totalReviews: number;
+  suppressedDuplicateCount?: number;
   onInspectIssue?: (issue: DataHealthIssue) => void;
+  onDeduplicate?: () => void;
+  onRestoreSuppressed?: () => void;
 }
 
 export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
   issues,
   totalReviews,
+  suppressedDuplicateCount = 0,
   onInspectIssue,
+  onDeduplicate,
+  onRestoreSuppressed,
 }) => {
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
   const infoCount = issues.filter((i) => i.severity === 'info').length;
@@ -42,9 +48,20 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
             Automated integrity checks across {totalReviews} active reviews for duplicates, missing fields, short notes, and extreme outliers.
           </p>
         </div>
-        <span className={`text-xs font-semibold font-mono whitespace-nowrap shrink-0 ${statusTone}`}>
-          {statusHeadline}
-        </span>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {suppressedDuplicateCount > 0 && onRestoreSuppressed && (
+            <button
+              type="button"
+              onClick={onRestoreSuppressed}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Restore {suppressedDuplicateCount} removed duplicate{suppressedDuplicateCount === 1 ? '' : 's'}
+            </button>
+          )}
+          <span className={`text-xs font-semibold font-mono whitespace-nowrap ${statusTone}`}>
+            {statusHeadline}
+          </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
@@ -74,6 +91,8 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
               issue.id === 'duplicates' ||
               issue.id === 'short_reviews');
 
+          const canDedupe = issue.id === 'duplicates' && issue.count > 0 && Boolean(onDeduplicate);
+
           return (
             <div
               key={issue.id}
@@ -94,20 +113,31 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-[#ECEFED] text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-[#ECEFED] text-[11px]">
                 <span className="font-mono text-[#64726D] tabular-nums">
                   {pct}% of set
                 </span>
-                {canInspect && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectIssue?.(issue)}
-                    className="inline-flex items-center gap-0.5 font-medium text-[#1E5B4C] hover:underline cursor-pointer"
-                  >
-                    Inspect
-                    <ArrowUpRight className="w-3 h-3" />
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {canDedupe && (
+                    <button
+                      type="button"
+                      onClick={() => onDeduplicate?.()}
+                      className="font-semibold text-[#BE123C] hover:underline cursor-pointer"
+                    >
+                      Deduplicate
+                    </button>
+                  )}
+                  {canInspect && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectIssue?.(issue)}
+                      className="inline-flex items-center gap-0.5 font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+                    >
+                      Inspect
+                      <ArrowUpRight className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );

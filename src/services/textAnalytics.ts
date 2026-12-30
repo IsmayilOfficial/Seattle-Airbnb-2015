@@ -1,8 +1,10 @@
 import {
   DataHealthIssue,
   DriverLiftItem,
+  ExecutiveTakeaway,
   HistogramBin,
   HostMetric,
+  ListingBaselineDeltas,
   ListingMeta,
   ListingMetrics,
   ListingScorecard,
@@ -11,6 +13,7 @@ import {
   NeighborhoodMetrics,
   PeriodBucketMetric,
   PeriodComparisonResult,
+  PhraseContrastItem,
   RatingDistributionPoint,
   RawReviewRecord,
   ReviewRecord,
@@ -19,6 +22,8 @@ import {
   SentimentOverview,
   SentimentThresholds,
   SummaryStats,
+  TopicCoOccurrenceCell,
+  TopicCoOccurrenceMatrix,
   TopicDefinition,
   TopicInsight,
   TopicKey,
@@ -107,6 +112,10 @@ export const DEFAULT_STOPWORDS = new Set([
 ]);
 
 const wordScoreCache = new Map<string, number>();
+
+export function resetWordScoreCache(): void {
+  wordScoreCache.clear();
+}
 
 export function getCachedWordPolarity(word: string): number {
   const key = word.toLowerCase();
@@ -1466,4 +1475,295 @@ export function computeDatasetHealthAudit(reviews: ReviewRecord[]): DataHealthIs
   ];
 }
 
+/**
+ * Returns duplicate review IDs (keeping the first occurrence of each normalized text).
+ */
+export function findDuplicateIdsToSuppress(reviews: ReviewRecord[]): string[] {
+  const seen = new Set<string>();
+  const toSuppress: string[] = [];
+  for (const r of reviews) {
+    const norm = r.comment.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(norm)) {
+      toSuppress.push(String(r.id));
+    } else {
+      seen.add(norm);
+    }
+  }
+  return toSuppress;
+}
 
+/**
+ * Computes symmetric topic co-occurrence matrix across active reviews.
+ */
+export function computeTopicCoOccurrence(
+  reviews: ReviewRecord[],
+  topicDefinitions: TopicDefinition[]
+): TopicCoOccurrenceMatrix {
+  const activeTopics = topicDefinitions.slice(0, 8);
+  const topics = activeTopics.map((t) => ({
+    key: t.key,
+    label: t.label,
+    total: reviews.filter((r) => r.topics.includes(t.key)).length,
+  }));
+
+  let maxOffDiagonal = 0;
+  const cells: TopicCoOccurrenceCell[][] = topics.map((rowT) =>
+    topics.map((colT) => {
+      const both = reviews.filter(
+        (r) => r.topics.includes(rowT.key) && r.topics.includes(colT.key)
+      );
+      if (rowT.key !== colT.key && both.length > maxOffDiagonal) {
+        maxOffDiagonal = both.length;
+      }
+      const avgCompound =
+        both.length > 0
+          ? Number((both.reduce((s, r) => s + r.compound, 0) / both.length).toFixed(3))
+          : null;
+      return {
+        rowKey: rowT.key,
+        colKey: colT.key,
+        count: both.length,
+        pctOfRow: rowT.total > 0 ? Math.round((both.length / rowT.total) * 100) : 0,
+        avgCompound,
+      };
+    })
+  );
+
+  return { topics, cells, maxOffDiagonal };
+}
+
+/**
+ * Extracts contrasting frequent phrases (bigrams & meaningful single words)
+ * leaning most strongly positive vs. negative.
+ */
+export function computePhraseContrast(
+  reviews: ReviewRecord[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  customStopwords: string[] = []
+): { positive: PhraseContrastItem[]; negative: PhraseContrastItem[] } {
+  const stopwords = new Set(DEFAULT_STOPWORDS);
+  for (const w of customStopwords) stopwords.add(w.toLowerCase());
+
+  const posReviews = reviews.filter(
+    (r) => getSentimentCategory(r.compound, thresholds) === 'positive'
+  );
+  const negReviews = reviews.filter(
+    (r) => getSentimentCategory(r.compound, thresholds) === 'negative'
+  );
+
+  const pickPhrases = (
+    subset: ReviewRecord[],
+    side: 'positive' | 'negative',
+    otherSet: Set<string>
+  ): PhraseContrastItem[] => {
+    if (subset.length === 0) return [];
+    const bigrams = computeBigramFrequencies(subset, { stopwords, maxPhrases: 16 });
+    const unigrams = computeWordFrequencies(subset, {
+      stopwords,
+      maxWords: 20,
+      minWordLength: 4,
+    });
+
+    const combined: PhraseContrastItem[] = [];
+    const used = new Set<string>();
+
+    for (const bg of bigrams) {
+      if (bg.count < 2 || used.has(bg.text) || otherSet.has(bg.text)) continue;
+      used.add(bg.text);
+      combined.push({
+        phrase: bg.text,
+        count: bg.count,
+        avgCompound: bg.avgReviewCompound,
+        side,
+      });
+    }
+    for (const w of unigrams) {
+      if (combined.length >= 8) break;
+      if (w.count < 2 || used.has(w.text) || otherSet.has(w.text)) continue;
+      used.add(w.text);
+      combined.push({
+        phrase: w.text,
+        count: w.count,
+        avgCompound: w.avgReviewCompound,
+        side,
+      });
+    }
+
+    return combined
+      .sort((a, b) =>
+        side === 'positive'
+          ? b.count - a.count || b.avgCompound - a.avgCompound
+          : b.count - a.count || a.avgCompound - b.avgCompound
+      )
+      .slice(0, 7);
+  };
+
+  const posTop = new Set(
+    computeWordFrequencies(posReviews, { stopwords, maxWords: 10, minWordLength: 4 })
+      .filter((w) => w.count >= 4)
+      .map((w) => w.text)
+  );
+  const negTop = new Set(
+    computeWordFrequencies(negReviews, { stopwords, maxWords: 10, minWordLength: 4 })
+      .filter((w) => w.count >= 3)
+      .map((w) => w.text)
+  );
+
+  // Only suppress words that dominate both equally
+  const shared = new Set<string>();
+  for (const w of posTop) if (negTop.has(w)) shared.add(w);
+
+  return {
+    positive: pickPhrases(posReviews, 'positive', shared),
+    negative: pickPhrases(negReviews, 'negative', shared),
+  };
+}
+
+/**
+ * Generates a crisp plain-English executive takeaway summarizing the current filtered view.
+ */
+export function computeExecutiveTakeaway(params: {
+  overview: SentimentOverview;
+  neighborhoods: NeighborhoodMetrics[];
+  driverLift: DriverLiftItem[];
+  summaryStats: SummaryStats;
+  mismatchCount: number;
+  starredCount: number;
+  followUpCount: number;
+  duplicateCount: number;
+}): ExecutiveTakeaway {
+  const {
+    overview,
+    neighborhoods,
+    driverLift,
+    summaryStats,
+    mismatchCount,
+    starredCount,
+    followUpCount,
+    duplicateCount,
+  } = params;
+
+  if (overview.total === 0) {
+    return {
+      headline: 'No reviews match the current filters.',
+      bullets: [
+        {
+          label: 'Next step',
+          detail: 'Clear one or more cross-filters to restore executive insights.',
+          tone: 'neutral',
+        },
+      ],
+    };
+  }
+
+  const fmt = (n: number) => (n > 0 ? `+${n.toFixed(2)}` : n.toFixed(2));
+  const toneWord =
+    overview.avgCompound >= 0.45
+      ? 'strongly positive'
+      : overview.avgCompound >= 0.2
+      ? 'favorable'
+      : overview.avgCompound <= -0.15
+      ? 'predominantly critical'
+      : 'mixed';
+
+  const headline = `Guest sentiment is ${toneWord} (${fmt(overview.avgCompound)} mean across ${overview.total} reviews, ${overview.positivePct}% positive).`;
+
+  const bullets: ExecutiveTakeaway['bullets'] = [];
+
+  if (neighborhoods.length >= 2) {
+    const sorted = [...neighborhoods].sort((a, b) => b.avgCompound - a.avgCompound);
+    const best = sorted[0];
+    const weakest = sorted[sorted.length - 1];
+    bullets.push({
+      label: 'Neighborhood gap',
+      detail: `${best.neighborhood} leads at ${fmt(best.avgCompound)}, while ${weakest.neighborhood} trails at ${fmt(weakest.avgCompound)}.`,
+      tone: best.avgCompound - weakest.avgCompound > 0.4 ? 'warning' : 'positive',
+    });
+  }
+
+  const topLift = driverLift.find((d) => d.lift > 0);
+  const topDrag = [...driverLift].reverse().find((d) => d.lift < 0);
+  if (topLift || topDrag) {
+    const parts: string[] = [];
+    if (topLift) parts.push(`“${topLift.label.replace(' (topic)', '')}” lifts scores by ${fmt(topLift.lift)}`);
+    if (topDrag) parts.push(`“${topDrag.label.replace(' (topic)', '')}” pulls scores by ${fmt(topDrag.lift)}`);
+    bullets.push({
+      label: 'Key drivers',
+      detail: `${parts.join('; ')}.`,
+      tone: topDrag && topDrag.lift < -0.35 ? 'warning' : 'neutral',
+    });
+  }
+
+  if (summaryStats.ratingCorrelation !== null) {
+    bullets.push({
+      label: 'Rating alignment',
+      detail: `Star ratings correlate with review text at r = ${summaryStats.ratingCorrelation.toFixed(2)}${mismatchCount > 0 ? ` (${mismatchCount} mismatch${mismatchCount === 1 ? '' : 'es'} flagged)` : ''}.`,
+      tone: mismatchCount > 0 ? 'warning' : 'positive',
+    });
+  }
+
+  const triageParts: string[] = [];
+  if (followUpCount > 0) triageParts.push(`${followUpCount} tagged Follow-up`);
+  if (starredCount > 0) triageParts.push(`${starredCount} starred`);
+  if (duplicateCount > 0) triageParts.push(`${duplicateCount} duplicate row${duplicateCount === 1 ? '' : 's'} detected`);
+  if (triageParts.length > 0) {
+    bullets.push({
+      label: 'Action queue',
+      detail: triageParts.join(' · '),
+      tone: duplicateCount > 0 || followUpCount > 0 ? 'warning' : 'neutral',
+    });
+  }
+
+  return { headline, bullets };
+}
+
+/**
+ * Attaches neighborhood and city baseline deltas onto a ListingScorecard.
+ */
+export function attachScorecardBaselines(
+  scorecard: ListingScorecard,
+  allNeighborhoods: NeighborhoodMetrics[],
+  overview: SentimentOverview,
+  allListings: ListingMetrics[]
+): ListingScorecard {
+  const { listing } = scorecard;
+  const hood = listing.neighborhood
+    ? allNeighborhoods.find((n) => n.neighborhood === listing.neighborhood)
+    : undefined;
+
+  const pricedListings = allListings.filter(
+    (l) => typeof l.nightlyPrice === 'number' && l.nightlyPrice > 0
+  );
+  const cityAvgPrice =
+    pricedListings.length > 0
+      ? Math.round(
+          pricedListings.reduce((s, l) => s + (l.nightlyPrice ?? 0), 0) / pricedListings.length
+        )
+      : null;
+
+  const baselines: ListingBaselineDeltas = {
+    neighborhoodName: hood?.neighborhood ?? listing.neighborhood ?? 'Neighborhood',
+    hoodSentimentDelta: hood
+      ? Number((listing.avgCompound - hood.avgCompound).toFixed(3))
+      : null,
+    citySentimentDelta: Number((listing.avgCompound - overview.avgCompound).toFixed(3)),
+    hoodRatingDelta:
+      hood && hood.avgRating !== null && listing.avgRating !== null
+        ? Number((listing.avgRating - hood.avgRating).toFixed(2))
+        : null,
+    cityRatingDelta:
+      overview.avgRating !== null && listing.avgRating !== null
+        ? Number((listing.avgRating - overview.avgRating).toFixed(2))
+        : null,
+    hoodPriceDelta:
+      hood && hood.avgPrice !== null && listing.nightlyPrice
+        ? Math.round(listing.nightlyPrice - hood.avgPrice)
+        : null,
+    cityPriceDelta:
+      cityAvgPrice !== null && listing.nightlyPrice
+        ? Math.round(listing.nightlyPrice - cityAvgPrice)
+        : null,
+  };
+
+  return { ...scorecard, baselines };
+}

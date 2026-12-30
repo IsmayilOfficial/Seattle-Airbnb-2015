@@ -108,6 +108,111 @@ export const ListingScorecardModal: React.FC<ListingScorecardModalProps> = ({
             </div>
           </div>
 
+          {/* Neighborhood vs City baseline deltas */}
+          {scorecard.baselines && (
+            <div className="rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] p-3.5 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64726D]">
+                Baseline comparison · vs. {scorecard.baselines.neighborhoodName} &amp; city avg
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono tabular-nums">
+                <div>
+                  <p className="text-[11px] font-sans text-[#64726D]">Sentiment delta</p>
+                  <p className="mt-0.5 text-[#14231F]">
+                    {scorecard.baselines.hoodSentimentDelta !== null && (
+                      <span
+                        className={
+                          scorecard.baselines.hoodSentimentDelta >= 0
+                            ? 'text-[#15803D] font-semibold'
+                            : 'text-[#BE123C] font-semibold'
+                        }
+                      >
+                        {formatSigned(scorecard.baselines.hoodSentimentDelta)} hood
+                      </span>
+                    )}
+                    {scorecard.baselines.hoodSentimentDelta !== null && ' · '}
+                    <span
+                      className={
+                        scorecard.baselines.citySentimentDelta >= 0
+                          ? 'text-[#15803D] font-semibold'
+                          : 'text-[#BE123C] font-semibold'
+                      }
+                    >
+                      {formatSigned(scorecard.baselines.citySentimentDelta)} city
+                    </span>
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-sans text-[#64726D]">Rating delta</p>
+                  <p className="mt-0.5 text-[#14231F]">
+                    {scorecard.baselines.hoodRatingDelta !== null ? (
+                      <span
+                        className={
+                          scorecard.baselines.hoodRatingDelta >= 0
+                            ? 'text-[#15803D] font-semibold'
+                            : 'text-[#BE123C] font-semibold'
+                        }
+                      >
+                        {scorecard.baselines.hoodRatingDelta > 0
+                          ? `+${scorecard.baselines.hoodRatingDelta.toFixed(2)}`
+                          : scorecard.baselines.hoodRatingDelta.toFixed(2)}★ hood
+                      </span>
+                    ) : (
+                      '—'
+                    )}
+                    {scorecard.baselines.cityRatingDelta !== null && (
+                      <>
+                        {' · '}
+                        <span
+                          className={
+                            scorecard.baselines.cityRatingDelta >= 0
+                              ? 'text-[#15803D] font-semibold'
+                              : 'text-[#BE123C] font-semibold'
+                          }
+                        >
+                          {scorecard.baselines.cityRatingDelta > 0
+                            ? `+${scorecard.baselines.cityRatingDelta.toFixed(2)}`
+                            : scorecard.baselines.cityRatingDelta.toFixed(2)}★ city
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-sans text-[#64726D]">Price delta</p>
+                  <p className="mt-0.5 text-[#14231F]">
+                    {scorecard.baselines.hoodPriceDelta !== null ? (
+                      <span>
+                        {scorecard.baselines.hoodPriceDelta > 0
+                          ? `+$${scorecard.baselines.hoodPriceDelta}`
+                          : scorecard.baselines.hoodPriceDelta < 0
+                          ? `-$${Math.abs(scorecard.baselines.hoodPriceDelta)}`
+                          : '$0'}{' '}
+                        hood
+                      </span>
+                    ) : (
+                      '—'
+                    )}
+                    {scorecard.baselines.cityPriceDelta !== null && (
+                      <>
+                        {' · '}
+                        <span>
+                          {scorecard.baselines.cityPriceDelta > 0
+                            ? `+$${scorecard.baselines.cityPriceDelta}`
+                            : scorecard.baselines.cityPriceDelta < 0
+                            ? `-$${Math.abs(scorecard.baselines.cityPriceDelta)}`
+                            : '$0'}{' '}
+                          city
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Strengths & Watchouts */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-2.5">

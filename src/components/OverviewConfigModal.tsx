@@ -15,6 +15,7 @@ const SECTION_META: Array<{
   label: string;
   description: string;
 }> = [
+  { key: 'executiveTakeaway', label: 'Executive takeaway banner', description: 'Auto-generated plain-English summary of sentiment, gaps, and triage' },
   { key: 'metrics', label: 'Headline metrics', description: 'KPI cards for average sentiment, ratings, and split counts' },
   { key: 'distribution', label: 'Distribution & listing chart', description: 'Sentiment split donut, score histogram, and top listing bars' },
   { key: 'mapAndRatings', label: 'Seattle map & star ratings', description: 'Interactive neighborhood map with metric switcher and 1–5★ bars' },
@@ -25,8 +26,10 @@ const SECTION_META: Array<{
   { key: 'valueAndMismatches', label: 'Price value & mismatches', description: 'Price vs. sentiment scatter plot and rating mismatch detector' },
   { key: 'breakdowns', label: 'Room type & host performance', description: 'Breakdown charts comparing room types and hosts' },
   { key: 'topics', label: 'Topic insights', description: 'Cross-filterable theme cards and custom topic trigger' },
+  { key: 'topicCoOccurrence', label: 'Topic co-occurrence matrix', description: 'Symmetric heatmap showing which topics appear together' },
+  { key: 'phraseContrast', label: 'Positive vs. negative phrase contrast', description: 'Distinctive praise phrases contrasted against complaint terms' },
   { key: 'listingsAndKeywords', label: 'Listings table & word cloud', description: 'Compact rollup table and frequent keywords/bigrams' },
-  { key: 'healthAudit', label: 'Dataset health audit', description: 'Duplicates, missing ratings/dates, short notes, and extreme scores' },
+  { key: 'healthAudit', label: 'Dataset health audit', description: 'Duplicates, deduplication, missing ratings/dates, and outliers' },
 ];
 
 export const OverviewConfigModal: React.FC<OverviewConfigModalProps> = ({

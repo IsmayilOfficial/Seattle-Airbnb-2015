@@ -1,7 +1,10 @@
 import {
+  CustomLexiconMap,
   DensityMode,
   OverviewSectionVisibility,
   RawReviewRecord,
+  ReviewAnnotation,
+  ReviewFieldOverride,
   SavedBookmark,
   SavedCustomDataset,
   SentimentThresholds,
@@ -20,9 +23,17 @@ const KEYS = {
   BOOKMARKS: 'seattle_stays_bookmarks_v1',
   DENSITY: 'seattle_stays_density_v1',
   OVERVIEW_SECTIONS: 'seattle_stays_overview_sections_v1',
+  ANNOTATIONS: 'seattle_stays_annotations_v1',
+  FIELD_OVERRIDES: 'seattle_stays_field_overrides_v1',
+  CUSTOM_LEXICON: 'seattle_stays_custom_lexicon_v1',
+  CUSTOM_TAGS: 'seattle_stays_custom_tags_v1',
+  SUPPRESSED_DUPS: 'seattle_stays_suppressed_dups_v1',
 };
 
+export const DEFAULT_REVIEW_TAGS = ['Follow-up', 'Resolved', 'Highlight'];
+
 export const DEFAULT_OVERVIEW_SECTIONS: OverviewSectionVisibility = {
+  executiveTakeaway: true,
   metrics: true,
   distribution: true,
   mapAndRatings: true,
@@ -33,6 +44,8 @@ export const DEFAULT_OVERVIEW_SECTIONS: OverviewSectionVisibility = {
   valueAndMismatches: true,
   breakdowns: true,
   topics: true,
+  topicCoOccurrence: true,
+  phraseContrast: true,
   listingsAndKeywords: true,
   healthAudit: true,
 };
@@ -177,6 +190,27 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       parsed.overviewSections && typeof parsed.overviewSections === 'object'
         ? { ...DEFAULT_OVERVIEW_SECTIONS, ...parsed.overviewSections }
         : DEFAULT_OVERVIEW_SECTIONS,
+    annotationsByDataset:
+      parsed.annotationsByDataset && typeof parsed.annotationsByDataset === 'object'
+        ? parsed.annotationsByDataset
+        : {},
+    fieldOverridesByDataset:
+      parsed.fieldOverridesByDataset && typeof parsed.fieldOverridesByDataset === 'object'
+        ? parsed.fieldOverridesByDataset
+        : {},
+    customLexicon:
+      parsed.customLexicon && typeof parsed.customLexicon === 'object'
+        ? parsed.customLexicon
+        : {},
+    customTags:
+      Array.isArray(parsed.customTags) && parsed.customTags.length > 0
+        ? parsed.customTags.filter((t) => typeof t === 'string' && t.trim())
+        : DEFAULT_REVIEW_TAGS,
+    suppressedDuplicatesByDataset:
+      parsed.suppressedDuplicatesByDataset &&
+      typeof parsed.suppressedDuplicatesByDataset === 'object'
+        ? parsed.suppressedDuplicatesByDataset
+        : {},
   };
 }
 
@@ -189,6 +223,61 @@ export function loadOverviewSections(): OverviewSectionVisibility {
 
 export function saveOverviewSections(sections: OverviewSectionVisibility): void {
   safeWrite(KEYS.OVERVIEW_SECTIONS, sections);
+}
+
+export function loadAnnotationsByDataset(): Record<string, Record<string, ReviewAnnotation>> {
+  const data = safeRead<Record<string, Record<string, ReviewAnnotation>>>(KEYS.ANNOTATIONS, {});
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveAnnotationsByDataset(
+  map: Record<string, Record<string, ReviewAnnotation>>
+): void {
+  safeWrite(KEYS.ANNOTATIONS, map);
+}
+
+export function loadFieldOverridesByDataset(): Record<string, Record<string, ReviewFieldOverride>> {
+  const data = safeRead<Record<string, Record<string, ReviewFieldOverride>>>(
+    KEYS.FIELD_OVERRIDES,
+    {}
+  );
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveFieldOverridesByDataset(
+  map: Record<string, Record<string, ReviewFieldOverride>>
+): void {
+  safeWrite(KEYS.FIELD_OVERRIDES, map);
+}
+
+export function loadCustomLexicon(): CustomLexiconMap {
+  const data = safeRead<CustomLexiconMap>(KEYS.CUSTOM_LEXICON, {});
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveCustomLexicon(lexicon: CustomLexiconMap): void {
+  safeWrite(KEYS.CUSTOM_LEXICON, lexicon);
+}
+
+export function loadCustomTags(): string[] {
+  const data = safeRead<string[] | null>(KEYS.CUSTOM_TAGS, null);
+  if (Array.isArray(data) && data.length > 0) {
+    return data.filter((t) => typeof t === 'string' && t.trim().length > 0);
+  }
+  return DEFAULT_REVIEW_TAGS;
+}
+
+export function saveCustomTags(tags: string[]): void {
+  safeWrite(KEYS.CUSTOM_TAGS, tags);
+}
+
+export function loadSuppressedDuplicatesByDataset(): Record<string, string[]> {
+  const data = safeRead<Record<string, string[]>>(KEYS.SUPPRESSED_DUPS, {});
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveSuppressedDuplicatesByDataset(map: Record<string, string[]>): void {
+  safeWrite(KEYS.SUPPRESSED_DUPS, map);
 }
 
 export function clearAllLocalData(): void {
