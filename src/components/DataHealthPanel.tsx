@@ -1,12 +1,14 @@
-import React from 'react';
-import { AlertTriangle, CheckCircle2, Info, ArrowUpRight } from 'lucide-react';
-import { DataHealthIssue } from '../types';
+import React, { useState } from 'react';
+import { AlertTriangle, CheckCircle2, Info, ArrowUpRight, Copy } from 'lucide-react';
+import { DataHealthIssue, NearDuplicateGroup } from '../types';
 
 interface DataHealthPanelProps {
   issues: DataHealthIssue[];
   totalReviews: number;
   suppressedDuplicateCount?: number;
+  nearDuplicates?: NearDuplicateGroup[];
   onInspectIssue?: (issue: DataHealthIssue) => void;
+  onInspectNearDuplicate?: (group: NearDuplicateGroup) => void;
   onDeduplicate?: () => void;
   onRestoreSuppressed?: () => void;
 }
@@ -15,10 +17,14 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
   issues,
   totalReviews,
   suppressedDuplicateCount = 0,
+  nearDuplicates = [],
   onInspectIssue,
+  onInspectNearDuplicate,
   onDeduplicate,
   onRestoreSuppressed,
 }) => {
+  const [showNearDups, setShowNearDups] = useState(false);
+
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
   const infoCount = issues.filter((i) => i.severity === 'info').length;
   const okCount = issues.filter((i) => i.severity === 'ok').length;
@@ -45,7 +51,7 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
             Dataset health audit
           </h2>
           <p className="text-xs text-[#64726D] mt-0.5">
-            Automated integrity checks across {totalReviews} active reviews for duplicates, missing fields, short notes, and extreme outliers.
+            Automated integrity checks across {totalReviews} active reviews for duplicates, near-duplicates, missing fields, short notes, and extreme outliers.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -142,6 +148,74 @@ export const DataHealthPanel: React.FC<DataHealthPanelProps> = ({
             </div>
           );
         })}
+      </div>
+
+      {/* Near-duplicate similarity finder */}
+      <div className="pt-3 border-t border-[#ECEFED] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Copy className="w-3.5 h-3.5 text-[#1E5B4C]" />
+            <span className="text-xs font-semibold text-[#14231F]">
+              Near-duplicate similarity finder
+            </span>
+            <span
+              className={`font-mono text-[11px] px-1.5 py-0.5 rounded border ${
+                nearDuplicates.length > 0
+                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                  : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#64726D]'
+              }`}
+            >
+              {nearDuplicates.length} group{nearDuplicates.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          {nearDuplicates.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowNearDups((v) => !v)}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+            >
+              {showNearDups ? 'Hide matches' : 'Review matches'}
+            </button>
+          )}
+        </div>
+
+        {nearDuplicates.length === 0 ? (
+          <p className="text-[11px] text-[#64726D]">
+            No near-duplicate reviews above 62% token similarity (Jaccard overlap).
+          </p>
+        ) : (
+          showNearDups && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {nearDuplicates.map((group) => (
+                <div
+                  key={group.id}
+                  className="rounded-lg border border-[#E2E6E3] bg-[#FAFBF9] p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-[#B45309]">
+                      {group.similarity}% similar · {group.reviewIds.length} reviews
+                    </span>
+                    {onInspectNearDuplicate && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectNearDuplicate(group)}
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+                      >
+                        Inspect <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#475550] line-clamp-2">
+                    “{group.excerpt}”
+                  </p>
+                  <p className="text-[11px] font-mono text-[#64726D]">
+                    Listings: {group.listingIds.join(', ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )
+        )}
       </div>
     </section>
   );

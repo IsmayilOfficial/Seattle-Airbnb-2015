@@ -1,17 +1,27 @@
 import {
   AlertRule,
+  AspectSentiment,
   ComplaintCluster,
   ExecutiveTakeaway,
   LengthCorrelationResult,
   ListingMetrics,
+  MonthlyTrendPoint,
+  NearDuplicateGroup,
   NeighborhoodMetrics,
   ReviewRecord,
+  SentenceSentiment,
   SentimentOverview,
   SentimentThresholds,
   TopicDefinition,
+  TrendAnomaly,
   TriggeredAlert,
 } from '../types';
-import { computeBigramFrequencies, DEFAULT_STOPWORDS } from './textAnalytics';
+import {
+  computeBigramFrequencies,
+  DEFAULT_STOPWORDS,
+  detectTopicsForComment,
+} from './textAnalytics';
+import { analyzeSentiment, getSentimentCategory } from './vaderSentiment';
 
 function checkComparator(actual: number, comparator: AlertRule['comparator'], threshold: number): boolean {
   if (comparator === 'lt') return actual < threshold;
@@ -282,4 +292,207 @@ export function buildExecutiveDigestText(params: {
     `Action Queue: ${openFollowUpCount} open Follow-up · ${mismatchCount} rating mismatch${mismatchCount === 1 ? '' : 'es'}`
   );
   return lines.join('\n');
+}
+
+const ABBREV_REGEX = /\b(mr|mrs|ms|dr|st|ave|blvd|jr|sr|vs|etc|e\.g|i\.e)$/i;
+
+/**
+ * Splits a review into readable sentences and scores each sentence independently
+ * with VADER plus detected topic tags.
+ */
+export function splitSentencesAndScore(
+  text: string,
+  topicDefinitions: TopicDefinition[],
+  thresholds: SentimentThresholds
+): SentenceSentiment[] {
+  const cleaned = text.trim();
+  if (!cleaned) return [];
+
+  // Break on sentence-ending punctuation followed by whitespace or newline
+  const rawParts = cleaned.split(/(?<=[.!?])\s+|\n+/);
+  const sentences: string[] = [];
+  for (const raw of rawParts) {
+    const part = raw.trim();
+    if (!part) continue;
+    const prev = sentences[sentences.length - 1];
+    if (prev && ABBREV_REGEX.test(prev.replace(/[.!?]+$/, ''))) {
+      sentences[sentences.length - 1] = `${prev} ${part}`;
+    } else {
+      sentences.push(part);
+    }
+  }
+
+  return sentences.map((sentence) => {
+    const scored = analyzeSentiment(sentence, thresholds);
+    const topics = detectTopicsForComment(sentence, topicDefinitions);
+    return {
+      text: sentence,
+      compound: scored.compound,
+      sentiment: scored.sentiment,
+      topics,
+    };
+  });
+}
+
+/**
+ * Computes aspect-level sentiment per matched topic inside a single review,
+ * allowing mixed reviews ("great location, loud street") to surface both sides.
+ */
+export function computeAspectSentiments(
+  text: string,
+  topicDefinitions: TopicDefinition[],
+  thresholds: SentimentThresholds
+): AspectSentiment[] {
+  const sentences = splitSentencesAndScore(text, topicDefinitions, thresholds);
+  if (sentences.length === 0) return [];
+
+  const topicLabelMap: Record<string, string> = {};
+  for (const t of topicDefinitions) topicLabelMap[t.key] = t.label;
+
+  const buckets = new Map<string, { sum: number; count: number }>();
+  for (const s of sentences) {
+    for (const tk of s.topics) {
+      const b = buckets.get(tk) ?? { sum: 0, count: 0 };
+      b.sum += s.compound;
+      b.count += 1;
+      buckets.set(tk, b);
+    }
+  }
+
+  return Array.from(buckets.entries())
+    .map(([topicKey, b]) => {
+      const avg = Number((b.sum / b.count).toFixed(3));
+      return {
+        topicKey,
+        label: topicLabelMap[topicKey] ?? topicKey,
+        compound: avg,
+        sentiment: getSentimentCategory(avg, thresholds),
+        sentenceCount: b.count,
+      };
+    })
+    .sort((a, b) => a.compound - b.compound);
+}
+
+/**
+ * Detects unusual monthly sentiment dips or spikes via z-score against the
+ * series baseline mean & standard deviation.
+ */
+export function detectTrendAnomalies(points: MonthlyTrendPoint[]): TrendAnomaly[] {
+  if (points.length < 4) return [];
+
+  const mean = points.reduce((s, p) => s + p.avgCompound, 0) / points.length;
+  const variance =
+    points.reduce((s, p) => s + Math.pow(p.avgCompound - mean, 2), 0) / points.length;
+  const stdDev = Math.sqrt(variance);
+  if (stdDev < 0.04) return [];
+
+  const zCutoff = points.length <= 6 ? 1.25 : 1.35;
+  const anomalies: TrendAnomaly[] = [];
+
+  for (const pt of points) {
+    const zScore = Number(((pt.avgCompound - mean) / stdDev).toFixed(2));
+    if (Math.abs(zScore) >= zCutoff) {
+      anomalies.push({
+        month: pt.month,
+        label: pt.label,
+        zScore,
+        kind: zScore < 0 ? 'drop' : 'spike',
+        avgCompound: pt.avgCompound,
+        baselineMean: Number(mean.toFixed(3)),
+      });
+    }
+  }
+
+  return anomalies;
+}
+
+function normalizeTokenSet(comment: string): Set<string> {
+  const words = comment
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !DEFAULT_STOPWORDS.has(w));
+  return new Set(words);
+}
+
+/**
+ * Finds near-duplicate review pairs/clusters using token Jaccard similarity
+ * while excluding identical exact duplicates (already caught by Health Audit).
+ */
+export function computeNearDuplicates(
+  reviews: ReviewRecord[],
+  minSimilarity = 0.62
+): NearDuplicateGroup[] {
+  if (reviews.length < 2 || reviews.length > 600) return [];
+
+  const prepared = reviews.map((r) => ({
+    review: r,
+    exactKey: r.comment.trim().toLowerCase().replace(/\s+/g, ' '),
+    tokens: normalizeTokenSet(r.comment),
+  }));
+
+  const adjacency = new Map<number, Array<{ idx: number; sim: number }>>();
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i];
+    if (a.tokens.size < 4) continue;
+    for (let j = i + 1; j < prepared.length; j++) {
+      const b = prepared[j];
+      if (b.tokens.size < 4) continue;
+      if (a.exactKey === b.exactKey) continue; // exact duplicate handled separately
+
+      const [small, large] = a.tokens.size <= b.tokens.size ? [a.tokens, b.tokens] : [b.tokens, a.tokens];
+      if (small.size / large.size < minSimilarity) continue;
+
+      let intersection = 0;
+      for (const tok of small) {
+        if (large.has(tok)) intersection += 1;
+      }
+      const union = a.tokens.size + b.tokens.size - intersection;
+      const sim = union > 0 ? intersection / union : 0;
+      if (sim >= minSimilarity) {
+        const listA = adjacency.get(i) ?? [];
+        listA.push({ idx: j, sim });
+        adjacency.set(i, listA);
+        const listB = adjacency.get(j) ?? [];
+        listB.push({ idx: i, sim });
+        adjacency.set(j, listB);
+      }
+    }
+  }
+
+  const visited = new Set<number>();
+  const groups: NearDuplicateGroup[] = [];
+
+  for (const startIdx of adjacency.keys()) {
+    if (visited.has(startIdx)) continue;
+    const component: number[] = [];
+    let maxSim = 0;
+    const queue = [startIdx];
+    visited.add(startIdx);
+
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      component.push(cur);
+      for (const edge of adjacency.get(cur) ?? []) {
+        if (edge.sim > maxSim) maxSim = edge.sim;
+        if (!visited.has(edge.idx)) {
+          visited.add(edge.idx);
+          queue.push(edge.idx);
+        }
+      }
+    }
+
+    if (component.length < 2) continue;
+    const members = component.map((idx) => prepared[idx].review);
+    groups.push({
+      id: `neardup-${members.map((m) => String(m.id)).join('-')}`,
+      similarity: Math.round(maxSim * 100),
+      reviewIds: members.map((m) => m.id),
+      primaryId: members[0].id,
+      excerpt: members[0].comment,
+      listingIds: Array.from(new Set(members.map((m) => m.listingId))),
+    });
+  }
+
+  return groups.sort((a, b) => b.similarity - a.similarity || b.reviewIds.length - a.reviewIds.length).slice(0, 12);
 }

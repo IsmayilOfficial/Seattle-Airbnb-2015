@@ -3,6 +3,8 @@ import {
   ActiveFilters,
   AlertRule,
   AnalysisSnapshot,
+  ClusterStatus,
+  ClusterStatusEntry,
   ComplaintCluster,
   CustomLexiconMap,
   CustomReplyTemplate,
@@ -11,6 +13,7 @@ import {
   DriverLiftItem,
   ListingGoals,
   ListingMeta,
+  NearDuplicateGroup,
   OverviewSectionVisibility,
   RawReviewRecord,
   ReviewAnnotation,
@@ -72,6 +75,7 @@ import {
   loadAlertRules,
   loadAnnotationsByDataset,
   loadBookmarks,
+  loadClusterStatusesByDataset,
   loadCollapsedGroups,
   loadCustomDatasets,
   loadCustomLexicon,
@@ -90,6 +94,7 @@ import {
   saveAlertRules,
   saveAnnotationsByDataset,
   saveBookmarks,
+  saveClusterStatusesByDataset,
   saveCollapsedGroups,
   saveCustomDatasets,
   saveCustomLexicon,
@@ -109,8 +114,11 @@ import {
   buildExecutiveDigestText,
   computeComplaintClusters,
   computeLengthCorrelation,
+  computeNearDuplicates,
   evaluateAlertRules,
 } from './services/insightsEngine';
+import { compileBooleanQuery } from './services/queryParser';
+import { exportStandaloneHtmlReport } from './services/htmlReportExport';
 import {
   DEFAULT_THRESHOLDS,
   getSentimentCategory,
@@ -163,6 +171,8 @@ import { LengthScatterChart } from './components/LengthScatterChart';
 import { ComplaintClusters } from './components/ComplaintClusters';
 import { CollapsibleGroup } from './components/CollapsibleGroup';
 import { DatasetComparison, DatasetOptionSummary } from './components/DatasetComparison';
+import { ListingDetailDrawer } from './components/ListingDetailDrawer';
+import { PinnedListingTray } from './components/PinnedListingTray';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -279,6 +289,23 @@ export function App() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
     loadCollapsedGroups()
   );
+  const [clusterStatusesByDataset, setClusterStatusesByDataset] = useState<
+    Record<string, Record<string, ClusterStatusEntry>>
+  >(() => loadClusterStatusesByDataset());
+  const [pinnedListingIds, setPinnedListingIds] = useState<string[]>([]);
+  const [detailListingId, setDetailListingId] = useState<string | null>(null);
+
+  type UndoState = {
+    annotationsByDataset: Record<string, Record<string, ReviewAnnotation>>;
+    fieldOverridesByDataset: Record<string, Record<string, ReviewFieldOverride>>;
+    clusterStatusesByDataset: Record<string, Record<string, ClusterStatusEntry>>;
+    alertRules: AlertRule[];
+    listingGoals: ListingGoals;
+    customLexicon: CustomLexiconMap;
+    topicDefinitions: TopicDefinition[];
+  };
+  const [undoPast, setUndoPast] = useState<UndoState[]>([]);
+  const [undoFuture, setUndoFuture] = useState<UndoState[]>([]);
 
   // Cross-filtering state
   const [filters, setFilters] = useState<ActiveFilters>(initialUrl.filters);
@@ -382,6 +409,10 @@ export function App() {
     saveCollapsedGroups(collapsedGroups);
   }, [collapsedGroups]);
 
+  useEffect(() => {
+    saveClusterStatusesByDataset(clusterStatusesByDataset);
+  }, [clusterStatusesByDataset]);
+
   // Sync URL query params gently with active view & filters
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -420,6 +451,21 @@ export function App() {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        if (e.shiftKey) {
+          document.dispatchEvent(new CustomEvent('seattle-stays-redo'));
+        } else {
+          document.dispatchEvent(new CustomEvent('seattle-stays-undo'));
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
         setIsCommandOpen(false);
         setIsSandboxOpen(false);
@@ -434,6 +480,7 @@ export function App() {
         setIsBriefingOpen(false);
         setIsTemplatesOpen(false);
         setScorecardListingId(null);
+        setDetailListingId(null);
         return;
       }
 
@@ -621,9 +668,10 @@ export function App() {
     [allMismatches]
   );
 
-  // Apply interactive cross-filters across all dimensions
+  // Apply interactive cross-filters across all dimensions (including boolean search query)
   const filteredReviews = useMemo<ReviewRecord[]>(() => {
-    const q = filters.search.trim().toLowerCase();
+    const hasSearch = Boolean(filters.search.trim());
+    const compiledQuery = hasSearch ? compileBooleanQuery(filters.search) : null;
 
     return datasetReviews.filter((r) => {
       if (filters.sentiment !== 'all' && r.sentiment !== filters.sentiment) {
@@ -678,23 +726,13 @@ export function App() {
           : r.compound >= min && r.compound < max;
         if (!inRange) return false;
       }
-      if (q) {
-        const title = (listingMetaMap[r.listingId]?.title ?? '').toLowerCase();
-        const hood = (
-          listingMetaMap[r.listingId]?.neighborhood ??
-          r.neighborhood ??
-          ''
-        ).toLowerCase();
-        const reviewer = (r.reviewerName ?? '').toLowerCase();
-        const note = (activeAnnotations[String(r.id)]?.note ?? '').toLowerCase();
-        const match =
-          r.comment.toLowerCase().includes(q) ||
-          r.listingId.toLowerCase().includes(q) ||
-          title.includes(q) ||
-          hood.includes(q) ||
-          reviewer.includes(q) ||
-          note.includes(q);
-        if (!match) return false;
+      if (compiledQuery) {
+        const title = listingMetaMap[r.listingId]?.title ?? '';
+        const hood = listingMetaMap[r.listingId]?.neighborhood ?? r.neighborhood ?? '';
+        const reviewer = r.reviewerName ?? '';
+        const note = activeAnnotations[String(r.id)]?.note ?? '';
+        const haystack = `${r.comment} ${r.listingId} ${title} ${hood} ${reviewer} ${note}`;
+        if (!compiledQuery.test(haystack)) return false;
       }
       return true;
     });
@@ -1088,6 +1126,10 @@ export function App() {
     setAlertRules(DEFAULT_ALERT_RULES);
     setListingGoals(DEFAULT_LISTING_GOALS);
     setCollapsedGroups(DEFAULT_COLLAPSED_GROUPS);
+    setClusterStatusesByDataset({});
+    setPinnedListingIds([]);
+    setUndoPast([]);
+    setUndoFuture([]);
     setActiveDatasetId('seattle_airbnb');
     setFilters(EMPTY_FILTERS);
   }, []);
@@ -1113,6 +1155,7 @@ export function App() {
         alertRules,
         listingGoals,
         collapsedGroups,
+        clusterStatusesByDataset,
       }),
     [
       thresholds,
@@ -1133,6 +1176,7 @@ export function App() {
       alertRules,
       listingGoals,
       collapsedGroups,
+      clusterStatusesByDataset,
     ]
   );
 
@@ -1161,6 +1205,9 @@ export function App() {
     if (payload.alertRules) setAlertRules(payload.alertRules);
     if (payload.listingGoals) setListingGoals(payload.listingGoals);
     if (payload.collapsedGroups) setCollapsedGroups(payload.collapsedGroups);
+    if (payload.clusterStatusesByDataset) {
+      setClusterStatusesByDataset(payload.clusterStatusesByDataset);
+    }
     setFilters(EMPTY_FILTERS);
   }, []);
 
@@ -1193,8 +1240,108 @@ export function App() {
     setSnapshots((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
+  const pushUndoSnapshot = useCallback(() => {
+    const snap: UndoState = {
+      annotationsByDataset,
+      fieldOverridesByDataset,
+      clusterStatusesByDataset,
+      alertRules,
+      listingGoals,
+      customLexicon,
+      topicDefinitions,
+    };
+    setUndoPast((prev) => [...prev.slice(-24), snap]);
+    setUndoFuture([]);
+  }, [
+    annotationsByDataset,
+    fieldOverridesByDataset,
+    clusterStatusesByDataset,
+    alertRules,
+    listingGoals,
+    customLexicon,
+    topicDefinitions,
+  ]);
+
+  const handleUndo = useCallback(() => {
+    setUndoPast((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      const current: UndoState = {
+        annotationsByDataset,
+        fieldOverridesByDataset,
+        clusterStatusesByDataset,
+        alertRules,
+        listingGoals,
+        customLexicon,
+        topicDefinitions,
+      };
+      setUndoFuture((f) => [current, ...f.slice(0, 24)]);
+      setAnnotationsByDataset(last.annotationsByDataset);
+      setFieldOverridesByDataset(last.fieldOverridesByDataset);
+      setClusterStatusesByDataset(last.clusterStatusesByDataset);
+      setAlertRules(last.alertRules);
+      setListingGoals(last.listingGoals);
+      setCustomLexicon(last.customLexicon);
+      setTopicDefinitions(last.topicDefinitions);
+      return prev.slice(0, -1);
+    });
+  }, [
+    annotationsByDataset,
+    fieldOverridesByDataset,
+    clusterStatusesByDataset,
+    alertRules,
+    listingGoals,
+    customLexicon,
+    topicDefinitions,
+  ]);
+
+  const handleRedo = useCallback(() => {
+    setUndoFuture((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[0];
+      const current: UndoState = {
+        annotationsByDataset,
+        fieldOverridesByDataset,
+        clusterStatusesByDataset,
+        alertRules,
+        listingGoals,
+        customLexicon,
+        topicDefinitions,
+      };
+      setUndoPast((p) => [...p.slice(-24), current]);
+      setAnnotationsByDataset(next.annotationsByDataset);
+      setFieldOverridesByDataset(next.fieldOverridesByDataset);
+      setClusterStatusesByDataset(next.clusterStatusesByDataset);
+      setAlertRules(next.alertRules);
+      setListingGoals(next.listingGoals);
+      setCustomLexicon(next.customLexicon);
+      setTopicDefinitions(next.topicDefinitions);
+      return prev.slice(1);
+    });
+  }, [
+    annotationsByDataset,
+    fieldOverridesByDataset,
+    clusterStatusesByDataset,
+    alertRules,
+    listingGoals,
+    customLexicon,
+    topicDefinitions,
+  ]);
+
+  useEffect(() => {
+    const onUndo = () => handleUndo();
+    const onRedo = () => handleRedo();
+    document.addEventListener('seattle-stays-undo', onUndo);
+    document.addEventListener('seattle-stays-redo', onRedo);
+    return () => {
+      document.removeEventListener('seattle-stays-undo', onUndo);
+      document.removeEventListener('seattle-stays-redo', onRedo);
+    };
+  }, [handleUndo, handleRedo]);
+
   const handleUpdateAnnotation = useCallback(
     (reviewId: string | number, patch: Partial<ReviewAnnotation>) => {
+      pushUndoSnapshot();
       const key = String(reviewId);
       setAnnotationsByDataset((prev) => {
         const dsMap = prev[activeDatasetId] ?? {};
@@ -1207,7 +1354,7 @@ export function App() {
         };
       });
     },
-    [activeDatasetId]
+    [activeDatasetId, pushUndoSnapshot]
   );
 
   const handleAddCustomTag = useCallback((tag: string) => {
@@ -1220,6 +1367,7 @@ export function App() {
 
   const handleUpdateFieldOverride = useCallback(
     (reviewId: string | number, patch: ReviewFieldOverride) => {
+      pushUndoSnapshot();
       const key = String(reviewId);
       setFieldOverridesByDataset((prev) => {
         const dsMap = prev[activeDatasetId] ?? {};
@@ -1232,8 +1380,44 @@ export function App() {
         };
       });
     },
-    [activeDatasetId]
+    [activeDatasetId, pushUndoSnapshot]
   );
+
+  const handleUpdateClusterStatus = useCallback(
+    (clusterId: string, status: ClusterStatus, note?: string) => {
+      pushUndoSnapshot();
+      setClusterStatusesByDataset((prev) => {
+        const dsMap = prev[activeDatasetId] ?? {};
+        return {
+          ...prev,
+          [activeDatasetId]: {
+            ...dsMap,
+            [clusterId]: {
+              status,
+              note: note !== undefined ? note : dsMap[clusterId]?.note,
+              updatedAt: new Date().toISOString().slice(0, 10),
+            },
+          },
+        };
+      });
+    },
+    [activeDatasetId, pushUndoSnapshot]
+  );
+
+  const handleTogglePinListing = useCallback((listingId: string) => {
+    setPinnedListingIds((prev) => {
+      if (prev.includes(listingId)) return prev.filter((id) => id !== listingId);
+      if (prev.length >= 3) return [...prev.slice(1), listingId];
+      return [...prev, listingId];
+    });
+  }, []);
+
+  const handleComparePinned = useCallback((ids: string[]) => {
+    setCompareMode('listings');
+    setCompareDatasetsView(false);
+    setCompareSelectedIds(ids);
+    setActiveTab('compare');
+  }, []);
 
   const handleDeduplicateDataset = useCallback(() => {
     const dupIds = findDuplicateIdsToSuppress(datasetReviews);
@@ -1378,6 +1562,61 @@ export function App() {
     [filteredReviews, topicDefinitions, thresholds, customStopwords]
   );
 
+  const nearDuplicates = useMemo<NearDuplicateGroup[]>(
+    () => computeNearDuplicates(filteredReviews),
+    [filteredReviews]
+  );
+
+  const activeClusterStatuses = useMemo(
+    () => clusterStatusesByDataset[activeDatasetId] ?? {},
+    [clusterStatusesByDataset, activeDatasetId]
+  );
+
+  const pinnedListings = useMemo(
+    () =>
+      pinnedListingIds
+        .map((id) => allListings.find((l) => l.listingId === id))
+        .filter((l): l is NonNullable<typeof l> => Boolean(l)),
+    [pinnedListingIds, allListings]
+  );
+
+  const detailListing = useMemo(
+    () => (detailListingId ? allListings.find((l) => l.listingId === detailListingId) ?? null : null),
+    [detailListingId, allListings]
+  );
+
+  const handleInspectNearDuplicate = useCallback((group: NearDuplicateGroup) => {
+    const snippet = group.excerpt.split(/\s+/).slice(0, 4).join(' ');
+    setFilters({ ...EMPTY_FILTERS, search: snippet ? `"${snippet}"` : '' });
+    setActiveTab('reviews');
+  }, []);
+
+  const handleExportHtmlReport = useCallback(() => {
+    exportStandaloneHtmlReport({
+      datasetLabel,
+      overview,
+      thresholds,
+      listings: allListings,
+      neighborhoods: allNeighborhoods,
+      monthlyTrends,
+      complaintClusters,
+      clusterStatuses: activeClusterStatuses,
+      reviews: filteredReviews,
+      listingTitleMap,
+    });
+  }, [
+    datasetLabel,
+    overview,
+    thresholds,
+    allListings,
+    allNeighborhoods,
+    monthlyTrends,
+    complaintClusters,
+    activeClusterStatuses,
+    filteredReviews,
+    listingTitleMap,
+  ]);
+
   const datasetComparisonOptions = useMemo<DatasetOptionSummary[]>(() => {
     const buildSummary = (
       id: string,
@@ -1519,6 +1758,11 @@ export function App() {
           snapshotsCount={snapshots.length}
           onOpenBriefing={() => setIsBriefingOpen(true)}
           onShareView={handleShareView}
+          onExportHtmlReport={handleExportHtmlReport}
+          canUndo={undoPast.length > 0}
+          canRedo={undoFuture.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
           shareCopied={shareCopied}
           density={density}
           onToggleDensity={() =>
@@ -1586,7 +1830,10 @@ export function App() {
             <WatchlistAlertsPanel
               rules={alertRules}
               triggeredAlerts={triggeredAlerts}
-              onChangeRules={setAlertRules}
+              onChangeRules={(next) => {
+                pushUndoSnapshot();
+                setAlertRules(next);
+              }}
               onInspectAlert={handleInspectAlert}
             />
 
@@ -1759,7 +2006,10 @@ export function App() {
               <ListingGoalsPanel
                 listings={allListings}
                 goals={listingGoals}
-                onChangeGoals={setListingGoals}
+                onChangeGoals={(next) => {
+                  pushUndoSnapshot();
+                  setListingGoals(next);
+                }}
                 onOpenScorecard={(id) => setScorecardListingId(id)}
               />
 
@@ -1793,6 +2043,8 @@ export function App() {
 
               <ComplaintClusters
                 clusters={complaintClusters}
+                clusterStatuses={activeClusterStatuses}
+                onUpdateClusterStatus={handleUpdateClusterStatus}
                 onSelectCluster={handleSelectComplaintCluster}
               />
 
@@ -1848,6 +2100,9 @@ export function App() {
                       activeListingId={filters.listingId}
                       activeNeighborhood={filters.neighborhood}
                       density={density}
+                      pinnedListingIds={pinnedListingIds}
+                      onTogglePinListing={handleTogglePinListing}
+                      onOpenDetail={(id) => setDetailListingId(id)}
                       onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
                       onSelectNeighborhood={(neighborhood) =>
                         handleUpdateFilters({ neighborhood })
@@ -1881,7 +2136,9 @@ export function App() {
                   issues={healthIssues}
                   totalReviews={filteredReviews.length}
                   suppressedDuplicateCount={activeSuppressedDupIds.length}
+                  nearDuplicates={nearDuplicates}
                   onInspectIssue={handleInspectHealthIssue}
+                  onInspectNearDuplicate={handleInspectNearDuplicate}
                   onDeduplicate={handleDeduplicateDataset}
                   onRestoreSuppressed={handleRestoreSuppressedDuplicates}
                 />
@@ -1899,6 +2156,9 @@ export function App() {
               activeListingId={filters.listingId}
               activeNeighborhood={filters.neighborhood}
               density={density}
+              pinnedListingIds={pinnedListingIds}
+              onTogglePinListing={handleTogglePinListing}
+              onOpenDetail={(id) => setDetailListingId(id)}
               onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
               onSelectNeighborhood={(neighborhood) => handleUpdateFilters({ neighborhood })}
               onCompareListing={handleCompareListing}
@@ -2051,6 +2311,7 @@ export function App() {
         isOpen={isSandboxOpen}
         onClose={() => setIsSandboxOpen(false)}
         thresholds={thresholds}
+        topicDefinitions={topicDefinitions}
         availableListings={availableListingsForDrawer}
         onAddReview={handleAddReview}
       />
@@ -2068,6 +2329,7 @@ export function App() {
         onClose={() => setIsTopicModalOpen(false)}
         topics={topicDefinitions}
         onSaveTopics={(next) => {
+          pushUndoSnapshot();
           setTopicDefinitions(next);
           if (filters.topic && !next.some((t) => t.key === filters.topic)) {
             handleUpdateFilters({ topic: '' });
@@ -2141,7 +2403,10 @@ export function App() {
         isOpen={isLexiconOpen}
         onClose={() => setIsLexiconOpen(false)}
         lexicon={customLexicon}
-        onChangeLexicon={setCustomLexicon}
+        onChangeLexicon={(next) => {
+          pushUndoSnapshot();
+          setCustomLexicon(next);
+        }}
         impactSummary={lexiconImpact}
       />
 
@@ -2198,6 +2463,28 @@ export function App() {
         thresholds={thresholds}
         onFilterReviews={handleFilterListingReviews}
         onCompareListing={handleCompareListing}
+      />
+
+      <ListingDetailDrawer
+        listing={detailListing}
+        reviews={datasetReviews}
+        topicDefinitions={topicDefinitions}
+        thresholds={thresholds}
+        isPinned={detailListing ? pinnedListingIds.includes(detailListing.listingId) : false}
+        onClose={() => setDetailListingId(null)}
+        onTogglePin={handleTogglePinListing}
+        onOpenScorecard={(id) => setScorecardListingId(id)}
+        onCompareListing={handleCompareListing}
+        onFilterToListing={handleFilterListingReviews}
+      />
+
+      <PinnedListingTray
+        pinnedListings={pinnedListings}
+        thresholds={thresholds}
+        onUnpin={(id) => setPinnedListingIds((prev) => prev.filter((x) => x !== id))}
+        onClearAll={() => setPinnedListingIds([])}
+        onOpenDetail={(id) => setDetailListingId(id)}
+        onComparePinned={handleComparePinned}
       />
     </div>
   );

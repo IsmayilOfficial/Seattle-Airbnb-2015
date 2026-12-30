@@ -480,6 +480,47 @@ export type OverviewGroupKey =
   | 'topicsAndClusters'
   | 'dataAndListings';
 
+export interface SentenceSentiment {
+  text: string;
+  compound: number;
+  sentiment: SentimentCategory;
+  topics: TopicKey[];
+}
+
+export interface AspectSentiment {
+  topicKey: TopicKey;
+  label: string;
+  compound: number;
+  sentiment: SentimentCategory;
+  sentenceCount: number;
+}
+
+export type ClusterStatus = 'open' | 'in_progress' | 'fixed';
+
+export interface ClusterStatusEntry {
+  status: ClusterStatus;
+  note?: string;
+  updatedAt: string;
+}
+
+export interface NearDuplicateGroup {
+  id: string;
+  similarity: number;
+  reviewIds: Array<string | number>;
+  primaryId: string | number;
+  excerpt: string;
+  listingIds: string[];
+}
+
+export interface TrendAnomaly {
+  month: string;
+  label: string;
+  zScore: number;
+  kind: 'drop' | 'spike';
+  avgCompound: number;
+  baselineMean: number;
+}
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -501,4 +542,5 @@ export interface WorkspaceBackupPayload {
   alertRules?: AlertRule[];
   listingGoals?: ListingGoals;
   collapsedGroups?: Record<string, boolean>;
+  clusterStatusesByDataset?: Record<string, Record<string, ClusterStatusEntry>>;
 }

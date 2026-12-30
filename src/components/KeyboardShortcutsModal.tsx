@@ -37,6 +37,8 @@ const SHORTCUT_GROUPS: Array<{
       { keys: ['R'], description: 'Open printable summary report' },
       { keys: ['B'], description: 'Open full-screen presentation briefing deck' },
       { keys: ['I'], description: 'Open CSV dataset importer' },
+      { keys: ['⌘', 'Z'], description: 'Undo last edit, triage action, or rule change' },
+      { keys: ['⌘', '⇧', 'Z'], description: 'Redo undone change' },
       { keys: ['?'], description: 'Toggle this keyboard shortcuts guide' },
       { keys: ['Esc'], description: 'Close the active modal, drawer, or deck' },
     ],

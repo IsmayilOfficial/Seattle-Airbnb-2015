@@ -16,6 +16,10 @@ import {
   BookOpenCheck,
   Camera,
   Presentation,
+  MoreHorizontal,
+  Undo2,
+  Redo2,
+  FileCode2,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -47,6 +51,11 @@ interface WorkspaceBarProps {
   snapshotsCount: number;
   onOpenBriefing: () => void;
   onShareView: () => void;
+  onExportHtmlReport?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
   shareCopied: boolean;
   density: DensityMode;
   onToggleDensity: () => void;
@@ -83,6 +92,11 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   snapshotsCount,
   onOpenBriefing,
   onShareView,
+  onExportHtmlReport,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   shareCopied,
   density,
   onToggleDensity,
@@ -100,11 +114,13 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
 }) => {
   const [thresholdOpen, setThresholdOpen] = useState(false);
   const [bookmarkOpen, setBookmarkOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [bookmarkName, setBookmarkName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
   const bookmarkRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -114,12 +130,15 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
       if (bookmarkRef.current && !bookmarkRef.current.contains(e.target as Node)) {
         setBookmarkOpen(false);
       }
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
     };
-    if (thresholdOpen || bookmarkOpen) {
+    if (thresholdOpen || bookmarkOpen || moreOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [thresholdOpen, bookmarkOpen]);
+  }, [thresholdOpen, bookmarkOpen, moreOpen]);
 
   const hasActiveFilters =
     filters.sentiment !== 'all' ||
@@ -474,84 +493,32 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleDensity}
-            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title={`Switch to ${density === 'compact' ? 'comfortable' : 'compact'} spacing`}
-          >
-            <Rows3 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline capitalize">{density}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenLexicon}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              lexiconOverrideCount > 0
-                ? 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
-                : 'bg-white border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F]'
-            }`}
-            title="Tune custom VADER domain word scores"
-          >
-            <BookOpenCheck className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Lexicon</span>
-            {lexiconOverrideCount > 0 && (
-              <span className="font-mono text-[11px]">({lexiconOverrideCount})</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenCustomizeOverview}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Show or hide Overview sections"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Layout</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onShareView}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Copy shareable link with active filters & tab"
-          >
-            {shareCopied ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#15803D]" />
-                <span className="text-[#15803D]">Copied</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Share</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSnapshots}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Save and diff analysis snapshots"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Snapshots</span>
-            {snapshotsCount > 0 && (
-              <span className="font-mono text-[11px] text-[#64726D]">({snapshotsCount})</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenBriefing}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Open full-screen briefing deck (B)"
-          >
-            <Presentation className="w-3.5 h-3.5 text-[#1E5B4C]" />
-            <span className="hidden lg:inline">Briefing</span>
-          </button>
+          {/* Undo / Redo compact pills */}
+          {(onUndo || onRedo) && (
+            <div className="inline-flex items-center rounded-lg border border-[#E2E6E3] bg-white overflow-hidden">
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Undo last change (Cmd/Ctrl+Z)"
+                aria-label="Undo"
+                className="p-2 text-[#475550] hover:text-[#14231F] hover:bg-[#F6F7F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <span className="w-px h-4 bg-[#E2E6E3]" />
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Redo change (Cmd/Ctrl+Shift+Z)"
+                aria-label="Redo"
+                className="p-2 text-[#475550] hover:text-[#14231F] hover:bg-[#F6F7F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -562,14 +529,130 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             Score
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenReport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Report
-          </button>
+          {/* Compact grouped More menu */}
+          <div className="relative" ref={moreRef}>
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                moreOpen
+                  ? 'bg-[#EBF3F0] border-[#1E5B4C] text-[#1E5B4C]'
+                  : 'bg-white border-[#E2E6E3] hover:border-[#1E5B4C] text-[#14231F]'
+              }`}
+              title="More workspace tools & exports"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              <span>More</span>
+              <ChevronDown className="w-3 h-3 text-[#64726D]" />
+            </button>
+
+            {moreOpen && (
+              <div className="absolute right-0 mt-2 w-60 bg-white border border-[#E2E6E3] rounded-xl shadow-lg p-1.5 z-50 space-y-0.5 text-xs">
+                <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#64726D]">
+                  Analysis &amp; Workspace
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onOpenLexicon(); }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <BookOpenCheck className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Custom lexicon
+                  </span>
+                  {lexiconOverrideCount > 0 && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#EBF3F0] text-[#1E5B4C]">
+                      {lexiconOverrideCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onOpenSnapshots(); }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Camera className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Analysis snapshots
+                  </span>
+                  {snapshotsCount > 0 && (
+                    <span className="font-mono text-[10px] text-[#64726D]">{snapshotsCount}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onOpenCustomizeOverview(); }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                  Overview layout
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { onToggleDensity(); setMoreOpen(false); }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Rows3 className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Spacing density
+                  </span>
+                  <span className="font-mono text-[10px] capitalize text-[#64726D]">{density}</span>
+                </button>
+
+                <div className="my-1 border-t border-[#ECEFED]" />
+                <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#64726D]">
+                  Present &amp; Export
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onOpenBriefing(); }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Presentation className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Briefing deck
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64726D]">B</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onOpenReport(); }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                  Printable report
+                </button>
+                {onExportHtmlReport && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onExportHtmlReport(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Export standalone HTML
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { setMoreOpen(false); onShareView(); }}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                      <span className="text-[#15803D]">Share link copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                      Copy share link
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

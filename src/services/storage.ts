@@ -1,6 +1,7 @@
 import {
   AlertRule,
   AnalysisSnapshot,
+  ClusterStatusEntry,
   CustomLexiconMap,
   CustomReplyTemplate,
   DensityMode,
@@ -37,6 +38,7 @@ const KEYS = {
   ALERT_RULES: 'seattle_stays_alert_rules_v1',
   LISTING_GOALS: 'seattle_stays_listing_goals_v1',
   COLLAPSED_GROUPS: 'seattle_stays_collapsed_groups_v1',
+  CLUSTER_STATUSES: 'seattle_stays_cluster_statuses_v1',
 };
 
 export const DEFAULT_REVIEW_TAGS = ['Follow-up', 'Resolved', 'Highlight'];
@@ -292,6 +294,10 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       parsed.collapsedGroups && typeof parsed.collapsedGroups === 'object'
         ? { ...DEFAULT_COLLAPSED_GROUPS, ...parsed.collapsedGroups }
         : DEFAULT_COLLAPSED_GROUPS,
+    clusterStatusesByDataset:
+      parsed.clusterStatusesByDataset && typeof parsed.clusterStatusesByDataset === 'object'
+        ? parsed.clusterStatusesByDataset
+        : {},
   };
 }
 
@@ -410,6 +416,23 @@ export function loadSuppressedDuplicatesByDataset(): Record<string, string[]> {
 
 export function saveSuppressedDuplicatesByDataset(map: Record<string, string[]>): void {
   safeWrite(KEYS.SUPPRESSED_DUPS, map);
+}
+
+export function loadClusterStatusesByDataset(): Record<
+  string,
+  Record<string, ClusterStatusEntry>
+> {
+  const data = safeRead<Record<string, Record<string, ClusterStatusEntry>>>(
+    KEYS.CLUSTER_STATUSES,
+    {}
+  );
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveClusterStatusesByDataset(
+  map: Record<string, Record<string, ClusterStatusEntry>>
+): void {
+  safeWrite(KEYS.CLUSTER_STATUSES, map);
 }
 
 export function clearAllLocalData(): void {

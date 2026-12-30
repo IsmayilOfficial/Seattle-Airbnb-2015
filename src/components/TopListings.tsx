@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ArrowUpDown, GitCompare, Download, ClipboardCheck } from 'lucide-react';
+import { ArrowUpDown, GitCompare, Download, ClipboardCheck, Pin, PanelRightOpen } from 'lucide-react';
 import {
   DensityMode,
   ListingMetrics,
@@ -14,6 +14,9 @@ interface TopListingsProps {
   activeListingId: string;
   activeNeighborhood: string;
   density?: DensityMode;
+  pinnedListingIds?: string[];
+  onTogglePinListing?: (listingId: string) => void;
+  onOpenDetail?: (listingId: string) => void;
   onSelectListing: (listingId: string) => void;
   onSelectNeighborhood: (neighborhood: string) => void;
   onCompareListing: (listingId: string) => void;
@@ -50,6 +53,9 @@ export const TopListings: React.FC<TopListingsProps> = ({
   activeListingId,
   activeNeighborhood,
   density = 'comfortable',
+  pinnedListingIds = [],
+  onTogglePinListing,
+  onOpenDetail,
   onSelectListing,
   onSelectNeighborhood,
   onCompareListing,
@@ -441,6 +447,36 @@ export const TopListings: React.FC<TopListingsProps> = ({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-end gap-1">
+                        {onTogglePinListing && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePinListing(listing.listingId)}
+                            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                              pinnedListingIds.includes(listing.listingId)
+                                ? 'bg-[#EBF3F0] text-[#1E5B4C]'
+                                : 'text-[#64726D] hover:text-[#1E5B4C] hover:bg-[#EBF3F0]'
+                            }`}
+                            title={
+                              pinnedListingIds.includes(listing.listingId)
+                                ? 'Unpin listing'
+                                : 'Pin listing to compare tray'
+                            }
+                            aria-label="Pin listing"
+                          >
+                            <Pin className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {onOpenDetail && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetail(listing.listingId)}
+                            className="p-1.5 rounded-md text-[#64726D] hover:text-[#1E5B4C] hover:bg-[#EBF3F0] transition-colors cursor-pointer"
+                            title="Quick drill-down drawer"
+                            aria-label="Open quick drill-down"
+                          >
+                            <PanelRightOpen className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onOpenScorecard(listing.listingId)}

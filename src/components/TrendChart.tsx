@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, AlertTriangle, TrendingUp } from 'lucide-react';
 import { exportChartAsPng, exportChartAsSvg } from '../services/chartExport';
+import { detectTrendAnomalies } from '../services/insightsEngine';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -13,7 +14,7 @@ import {
   ReferenceLine,
   Cell,
 } from 'recharts';
-import { MonthlyTrendPoint, SentimentThresholds } from '../types';
+import { MonthlyTrendPoint, SentimentThresholds, TrendAnomaly } from '../types';
 
 interface TrendChartProps {
   points: MonthlyTrendPoint[];
@@ -24,6 +25,7 @@ interface TrendChartProps {
 
 interface TrendChartDatum extends MonthlyTrendPoint {
   maCompound: number;
+  anomaly?: TrendAnomaly;
 }
 
 export const TrendChart: React.FC<TrendChartProps> = ({
@@ -33,7 +35,15 @@ export const TrendChart: React.FC<TrendChartProps> = ({
   onSelectMonth,
 }) => {
   const [showMA, setShowMA] = useState(false);
+  const [showAnomalies, setShowAnomalies] = useState(true);
   const chartRef = useRef<HTMLDivElement>(null);
+
+  const anomalies = useMemo(() => detectTrendAnomalies(points), [points]);
+  const anomalyMap = useMemo(() => {
+    const map = new Map<string, TrendAnomaly>();
+    for (const a of anomalies) map.set(a.month, a);
+    return map;
+  }, [anomalies]);
 
   const chartData = useMemo<TrendChartDatum[]>(() => {
     return points.map((pt, idx) => {
@@ -45,9 +55,10 @@ export const TrendChart: React.FC<TrendChartProps> = ({
       return {
         ...pt,
         maCompound: Number(avg.toFixed(3)),
+        anomaly: anomalyMap.get(pt.month),
       };
     });
-  }, [points]);
+  }, [points, anomalyMap]);
 
   if (points.length < 2) {
     return (
@@ -67,25 +78,38 @@ export const TrendChart: React.FC<TrendChartProps> = ({
 
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl p-6">
-      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 mb-4">
         <div>
           <h2 className="font-display text-lg font-semibold text-[#14231F]">
             Monthly sentiment &amp; review volume
           </h2>
           <p className="text-xs text-[#64726D] mt-0.5">
-            Track seasonal review volume against mean VADER sentiment. Click any month bar to filter reviews.
+            Track seasonal review volume against mean VADER sentiment. Click any month bar or anomaly marker to filter reviews.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-[#64726D]">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#64726D]">
           <span>
             Peak: <strong className="text-[#14231F] font-mono">{peakMonth.label}</strong> ({peakMonth.count})
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Highest mood: <strong className="text-[#15803D] font-mono">{bestMonth.label}</strong>{' '}
+            Highest: <strong className="text-[#15803D] font-mono">{bestMonth.label}</strong>{' '}
             ({bestMonth.avgCompound > 0 ? `+${bestMonth.avgCompound}` : bestMonth.avgCompound})
           </span>
+          {anomalies.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAnomalies((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                showAnomalies
+                  ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
+                  : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+              }`}
+            >
+              Anomalies ({anomalies.length})
+            </button>
+          )}
           {points.length >= 3 && (
             <button
               type="button"
@@ -128,6 +152,40 @@ export const TrendChart: React.FC<TrendChartProps> = ({
           )}
         </div>
       </div>
+
+      {showAnomalies && anomalies.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {anomalies.map((a) => {
+            const isDrop = a.kind === 'drop';
+            const isSelected = activeMonth === a.month;
+            return (
+              <button
+                key={a.month}
+                type="button"
+                onClick={() => onSelectMonth(isSelected ? '' : a.month)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                  isDrop
+                    ? isSelected
+                      ? 'bg-[#BE123C] text-white border-[#BE123C]'
+                      : 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3] hover:border-[#BE123C]'
+                    : isSelected
+                    ? 'bg-[#15803D] text-white border-[#15803D]'
+                    : 'bg-[#F0FDF4] text-[#15803D] border-[#BBF7D0] hover:border-[#15803D]'
+                }`}
+              >
+                {isDrop ? (
+                  <AlertTriangle className="w-3 h-3" />
+                ) : (
+                  <TrendingUp className="w-3 h-3" />
+                )}
+                <span className="font-mono">{a.label}</span>
+                <span>{isDrop ? 'drop' : 'spike'}</span>
+                <span className="font-mono opacity-80">({a.zScore > 0 ? `+${a.zScore}` : a.zScore}σ)</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div ref={chartRef} className="h-[260px] w-full">
         <ResponsiveContainer width="100%" height="100%">
@@ -178,6 +236,15 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                     <p className="font-mono text-[#1E5B4C]">
                       Avg sentiment: {pt.avgCompound > 0 ? `+${pt.avgCompound.toFixed(3)}` : pt.avgCompound.toFixed(3)}
                     </p>
+                    {pt.anomaly && (
+                      <p
+                        className={`font-mono font-semibold ${
+                          pt.anomaly.kind === 'drop' ? 'text-[#BE123C]' : 'text-[#15803D]'
+                        }`}
+                      >
+                        Anomaly {pt.anomaly.kind}: {pt.anomaly.zScore > 0 ? `+${pt.anomaly.zScore}` : pt.anomaly.zScore}σ vs baseline ({pt.anomaly.baselineMean > 0 ? `+${pt.anomaly.baselineMean.toFixed(2)}` : pt.anomaly.baselineMean.toFixed(2)})
+                      </p>
+                    )}
                     {showMA && (
                       <p className="font-mono text-[#B45309]">
                         3-mo MA: {pt.maCompound > 0 ? `+${pt.maCompound.toFixed(3)}` : pt.maCompound.toFixed(3)}
@@ -223,7 +290,32 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               dataKey="avgCompound"
               stroke="#1E5B4C"
               strokeWidth={2.25}
-              dot={{ r: 3.5, fill: '#FFFFFF', stroke: '#1E5B4C', strokeWidth: 2 }}
+              dot={(props: { cx?: number; cy?: number; payload?: TrendChartDatum }) => {
+                const { cx, cy, payload } = props;
+                if (typeof cx !== 'number' || typeof cy !== 'number' || !payload) {
+                  return <circle key="empty" cx={0} cy={0} r={0} />;
+                }
+                if (showAnomalies && payload.anomaly) {
+                  const color = payload.anomaly.kind === 'drop' ? '#BE123C' : '#15803D';
+                  return (
+                    <g key={payload.month}>
+                      <circle cx={cx} cy={cy} r={8} fill={color} fillOpacity={0.18} />
+                      <circle cx={cx} cy={cy} r={4.5} fill={color} stroke="#FFFFFF" strokeWidth={2} />
+                    </g>
+                  );
+                }
+                return (
+                  <circle
+                    key={payload.month}
+                    cx={cx}
+                    cy={cy}
+                    r={3.5}
+                    fill="#FFFFFF"
+                    stroke="#1E5B4C"
+                    strokeWidth={2}
+                  />
+                );
+              }}
               activeDot={{ r: 5.5, fill: '#1E5B4C', stroke: '#FFFFFF', strokeWidth: 2 }}
             />
             {showMA && (
@@ -252,6 +344,12 @@ export const TrendChart: React.FC<TrendChartProps> = ({
             <span aria-hidden="true" className="w-3 h-0.5 bg-[#1E5B4C]" />
             Mean sentiment (right axis)
           </span>
+          {showAnomalies && anomalies.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-[#BE123C]" />
+              Unusual drop / <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-[#15803D]" /> spike
+            </span>
+          )}
           {showMA && (
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden="true" className="w-3 border-t-2 border-dashed border-[#B45309]" />

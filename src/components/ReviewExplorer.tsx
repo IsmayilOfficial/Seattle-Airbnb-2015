@@ -30,6 +30,8 @@ import {
   TopicKey,
 } from '../types';
 import { buildHighlightTokens } from '../services/textAnalytics';
+import { splitSentencesAndScore, computeAspectSentiments } from '../services/insightsEngine';
+import { compileBooleanQuery } from '../services/queryParser';
 import {
   generateHostReplyDraft,
   renderCustomReplyTemplate,
@@ -87,8 +89,14 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
   const [highlightTokens, setHighlightTokens] = useState(true);
+  const [sentenceMode, setSentenceMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+
+  const queryMeta = useMemo(
+    () => compileBooleanQuery(filters.search).meta,
+    [filters.search]
+  );
 
   // Inline edit state for locally saved reviews
   const [editingId, setEditingId] = useState<string | number | null>(null);
@@ -334,6 +342,19 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setSentenceMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              sentenceMode
+                ? 'bg-[#EBF3F0] border-[#1E5B4C] text-[#1E5B4C]'
+                : 'bg-white border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+            }`}
+            title="Score and tint each sentence independently"
+          >
+            {sentenceMode ? 'Sentences on' : 'Sentence view'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setHighlightTokens((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
               highlightTokens
@@ -358,17 +379,18 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
       </div>
 
       {/* Filter toolbar */}
-      <div className="px-6 py-4 bg-[#FAFBFA] border-b border-[#E2E6E3] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-        <div className="relative lg:col-span-2">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64726D]" />
-          <input
-            type="text"
-            value={filters.search}
-            onChange={(e) => onUpdateFilters({ search: e.target.value })}
-            placeholder="Search text, listing, guest, or notes…"
-            className="w-full pl-9 pr-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] placeholder-[#64726D] focus:border-[#1E5B4C]"
-          />
-        </div>
+      <div className="px-6 py-4 bg-[#FAFBFA] border-b border-[#E2E6E3] space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+          <div className="relative lg:col-span-2">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64726D]" />
+            <input
+              type="text"
+              value={filters.search}
+              onChange={(e) => onUpdateFilters({ search: e.target.value })}
+              placeholder='Search or use AND, OR, NOT, "phrase"…'
+              className="w-full pl-9 pr-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] placeholder-[#64726D] focus:border-[#1E5B4C]"
+            />
+          </div>
 
         <select
           aria-label="Filter by sentiment"
@@ -455,6 +477,41 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             <option value="newest">Newest</option>
             <option value="longest">Longest</option>
           </select>
+        </div>
+        </div>
+
+        {/* Boolean query builder helper chips */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64726D]">
+          <span>Query operators:</span>
+          {(['AND', 'OR', 'NOT', '""'] as const).map((op) => (
+            <button
+              key={op}
+              type="button"
+              onClick={() => {
+                const trimmed = filters.search.trim();
+                const snippet = op === '""' ? '""' : `${op} `;
+                onUpdateFilters({
+                  search: trimmed ? `${trimmed} ${snippet}` : op === '""' ? '"street noise"' : '',
+                });
+              }}
+              className="px-1.5 py-0.5 rounded border border-[#E2E6E3] bg-white font-mono text-[10px] font-semibold text-[#475550] hover:border-[#1E5B4C] hover:text-[#1E5B4C] cursor-pointer"
+            >
+              {op === '""' ? '"phrase"' : op}
+            </button>
+          ))}
+          <span className="text-[#9AA5A0] ml-1">e.g.</span>
+          <button
+            type="button"
+            onClick={() => onUpdateFilters({ search: 'location AND NOT noise' })}
+            className="font-mono text-[10px] text-[#1E5B4C] hover:underline cursor-pointer"
+          >
+            location AND NOT noise
+          </button>
+          {queryMeta.isBoolean && (
+            <span className="ml-auto font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EBF3F0] border border-[#CFE0D9] text-[#1E5B4C]">
+              Boolean query active ({queryMeta.clauses.length} term{queryMeta.clauses.length === 1 ? '' : 's'})
+            </span>
+          )}
         </div>
       </div>
 
@@ -798,6 +855,78 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                         : review.comment}
                     </p>
                   )}
+
+                  {/* Sentence-level sentiment breakdown & aspect pills */}
+                  {!isEditing && sentenceMode && (() => {
+                    const sentences = splitSentencesAndScore(
+                      review.comment,
+                      topicDefinitions,
+                      thresholds
+                    );
+                    if (sentences.length <= 1 && !sentenceMode) return null;
+                    return (
+                      <div className="mt-2.5 space-y-1.5">
+                        {sentences.map((s, si) => {
+                          const sCls =
+                            s.sentiment === 'positive'
+                              ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#14532D]'
+                              : s.sentiment === 'negative'
+                              ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#881337]'
+                              : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#475550]';
+                          return (
+                            <div
+                              key={si}
+                              className={`flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-md border text-xs leading-relaxed ${sCls}`}
+                            >
+                              <span className="flex-1">{s.text}</span>
+                              <span className="font-mono text-[10px] font-semibold shrink-0 tabular-nums mt-0.5">
+                                {s.compound > 0 ? `+${s.compound.toFixed(2)}` : s.compound.toFixed(2)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {!isEditing && (() => {
+                    const aspects = computeAspectSentiments(
+                      review.comment,
+                      topicDefinitions,
+                      thresholds
+                    );
+                    if (aspects.length === 0) return null;
+                    const hasMixed =
+                      aspects.some((a) => a.sentiment === 'positive') &&
+                      aspects.some((a) => a.sentiment === 'negative');
+                    if (!sentenceMode && aspects.length < 2 && !hasMixed) return null;
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] uppercase tracking-wider text-[#64726D] font-medium mr-0.5">
+                          Aspects
+                        </span>
+                        {aspects.map((a) => {
+                          const cls =
+                            a.sentiment === 'positive'
+                              ? 'bg-[#ECFDF3] border-[#BBF7D0] text-[#15803D]'
+                              : a.sentiment === 'negative'
+                              ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
+                              : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#475550]';
+                          return (
+                            <span
+                              key={a.topicKey}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${cls}`}
+                            >
+                              <span>{a.label}</span>
+                              <span className="font-mono tabular-nums">
+                                {a.compound > 0 ? `+${a.compound.toFixed(2)}` : a.compound.toFixed(2)}
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
 
                   {/* Active triage tags & quiet action row */}
                   <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
