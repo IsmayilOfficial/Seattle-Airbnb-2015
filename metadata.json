@@ -1,0 +1,4 @@
+{
+  "name": "Seattle Airbnb Reviews & Sentiment Analyzer",
+  "description": "NLP text analytics and sentiment analysis dashboard for Seattle Airbnb reviews and video comments using VADER polarity scoring, sentiment distribution, top listings ranking, interactive word cloud, and live review scoring sandbox."
+}
