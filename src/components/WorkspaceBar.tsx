@@ -20,6 +20,10 @@ import {
   Undo2,
   Redo2,
   FileCode2,
+  FileSpreadsheet,
+  Compass,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -27,6 +31,7 @@ import {
   SavedBookmark,
   SavedCustomDataset,
   SentimentThresholds,
+  ThemeMode,
   TopicDefinition,
 } from '../types';
 import { THRESHOLD_PRESETS } from '../services/vaderSentiment';
@@ -52,6 +57,10 @@ interface WorkspaceBarProps {
   onOpenBriefing: () => void;
   onShareView: () => void;
   onExportHtmlReport?: () => void;
+  onOpenExportWizard?: () => void;
+  onOpenTour?: () => void;
+  themeMode?: ThemeMode;
+  onToggleTheme?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -93,6 +102,10 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onOpenBriefing,
   onShareView,
   onExportHtmlReport,
+  onOpenExportWizard,
+  onOpenTour,
+  themeMode = 'light',
+  onToggleTheme,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -599,6 +612,33 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                   </span>
                   <span className="font-mono text-[10px] capitalize text-[#64726D]">{density}</span>
                 </button>
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={() => { onToggleTheme(); setMoreOpen(false); }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {themeMode === 'dark' ? (
+                        <Sun className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                      ) : (
+                        <Moon className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                      )}
+                      {themeMode === 'dark' ? 'Light reading mode' : 'Slate-pine dark mode'}
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64726D]">D</kbd>
+                  </button>
+                )}
+                {onOpenTour && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onOpenTour(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    30-second insight tour
+                  </button>
+                )}
 
                 <div className="my-1 border-t border-[#ECEFED]" />
                 <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#64726D]">
@@ -615,6 +655,16 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                   </span>
                   <kbd className="font-mono text-[10px] text-[#64726D]">B</kbd>
                 </button>
+                {onOpenExportWizard && (
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); onOpenExportWizard(); }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-[#1E5B4C]" />
+                    Custom CSV export wizard
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => { setMoreOpen(false); onOpenReport(); }}

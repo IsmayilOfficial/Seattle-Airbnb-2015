@@ -10,6 +10,7 @@ import {
   Check,
   AlertTriangle,
   Settings2,
+  Clock,
 } from 'lucide-react';
 import {
   CustomReplyTemplate,
@@ -23,6 +24,7 @@ import {
   renderCustomReplyTemplate,
   ReplyTone,
 } from '../services/replyTemplates';
+import { computeFollowUpAgingDays } from '../services/forecastEngine';
 
 type QueueFilter = 'open' | 'followup' | 'starred' | 'mismatches' | 'resolved';
 
@@ -35,6 +37,7 @@ interface QueueItem {
   mismatchType?: MismatchReview['mismatchType'];
   tags: string[];
   note: string;
+  agingDays: number | null;
 }
 
 interface ActionQueueProps {
@@ -101,6 +104,7 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
           mismatchType: mismatch?.mismatchType,
           tags,
           note: ann.note ?? '',
+          agingDays: computeFollowUpAgingDays(review, ann),
         });
       }
     }
@@ -115,6 +119,9 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
         (b.isStarred ? 2 : 0) +
         (b.isMismatch ? 1 : 0);
       if (bWeight !== aWeight) return bWeight - aWeight;
+      if (a.agingDays !== null && b.agingDays !== null && b.agingDays !== a.agingDays) {
+        return b.agingDays - a.agingDays;
+      }
       return a.review.compound - b.review.compound;
     });
   }, [reviews, annotations, mismatchMap]);
@@ -400,10 +407,31 @@ export const ActionQueue: React.FC<ActionQueueProps> = ({
 
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                       {item.isFollowUp && !item.isResolved && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-medium">
-                          <CircleDot className="w-3 h-3" />
-                          Follow-up
-                        </span>
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-medium">
+                            <CircleDot className="w-3 h-3" />
+                            Follow-up
+                          </span>
+                          {item.agingDays !== null && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-mono font-semibold ${
+                                item.agingDays >= 7
+                                  ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
+                                  : item.agingDays >= 3
+                                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                  : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#64726D]'
+                              }`}
+                              title="Elapsed time since follow-up was flagged or reviewed"
+                            >
+                              <Clock className="w-3 h-3" />
+                              {item.agingDays === 0
+                                ? 'Today'
+                                : item.agingDays >= 7
+                                ? `${item.agingDays}d overdue`
+                                : `${item.agingDays}d open`}
+                            </span>
+                          )}
+                        </>
                       )}
                       {item.isResolved && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#15803D] font-medium">

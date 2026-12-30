@@ -11,6 +11,7 @@ import {
   DensityMode,
   DataHealthIssue,
   DriverLiftItem,
+  InterventionEntry,
   ListingGoals,
   ListingMeta,
   NearDuplicateGroup,
@@ -21,9 +22,11 @@ import {
   ReviewRecord,
   SavedBookmark,
   SavedCustomDataset,
+  SavedQueryPreset,
   SentimentCategory,
   SentimentThresholds,
   TabKey,
+  ThemeMode,
   TopicDefinition,
   TopicKey,
   TriggeredAlert,
@@ -67,10 +70,12 @@ import {
   clearAllLocalData,
   DEFAULT_ALERT_RULES,
   DEFAULT_COLLAPSED_GROUPS,
+  DEFAULT_INTERVENTIONS,
   DEFAULT_LISTING_GOALS,
   DEFAULT_OVERVIEW_SECTIONS,
   DEFAULT_REPLY_TEMPLATES,
   DEFAULT_REVIEW_TAGS,
+  DEFAULT_SAVED_QUERIES,
   loadAddedReviewsByDataset,
   loadAlertRules,
   loadAnnotationsByDataset,
@@ -83,11 +88,14 @@ import {
   loadCustomTags,
   loadDensity,
   loadFieldOverridesByDataset,
+  loadInterventions,
   loadListingGoals,
   loadOverviewSections,
   loadReplyTemplates,
+  loadSavedQueries,
   loadSnapshots,
   loadSuppressedDuplicatesByDataset,
+  loadThemeMode,
   loadThresholds,
   loadTopicDefinitions,
   saveAddedReviewsByDataset,
@@ -102,11 +110,14 @@ import {
   saveCustomTags,
   saveDensity,
   saveFieldOverridesByDataset,
+  saveInterventions,
   saveListingGoals,
   saveOverviewSections,
   saveReplyTemplates,
+  saveSavedQueries,
   saveSnapshots,
   saveSuppressedDuplicatesByDataset,
+  saveThemeMode,
   saveThresholds,
   saveTopicDefinitions,
 } from './services/storage';
@@ -119,6 +130,11 @@ import {
 } from './services/insightsEngine';
 import { compileBooleanQuery } from './services/queryParser';
 import { exportStandaloneHtmlReport } from './services/htmlReportExport';
+import {
+  computeHostPortfolio,
+  computeMomentumMatrix,
+  detectChangePoint,
+} from './services/forecastEngine';
 import {
   DEFAULT_THRESHOLDS,
   getSentimentCategory,
@@ -173,6 +189,12 @@ import { CollapsibleGroup } from './components/CollapsibleGroup';
 import { DatasetComparison, DatasetOptionSummary } from './components/DatasetComparison';
 import { ListingDetailDrawer } from './components/ListingDetailDrawer';
 import { PinnedListingTray } from './components/PinnedListingTray';
+import { MomentumMatrix } from './components/MomentumMatrix';
+import { InterventionTracker } from './components/InterventionTracker';
+import { HostPortfolioPanel } from './components/HostPortfolioPanel';
+import { ToastBanner, ToastPayload } from './components/ToastBanner';
+import { CsvExportWizardModal } from './components/CsvExportWizardModal';
+import { InsightTourModal } from './components/InsightTourModal';
 
 const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
@@ -292,8 +314,32 @@ export function App() {
   const [clusterStatusesByDataset, setClusterStatusesByDataset] = useState<
     Record<string, Record<string, ClusterStatusEntry>>
   >(() => loadClusterStatusesByDataset());
+  const [interventions, setInterventions] = useState<InterventionEntry[]>(() =>
+    loadInterventions()
+  );
+  const [savedQueries, setSavedQueries] = useState<SavedQueryPreset[]>(() =>
+    loadSavedQueries()
+  );
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [pinnedListingIds, setPinnedListingIds] = useState<string[]>([]);
   const [detailListingId, setDetailListingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastPayload | null>(null);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      opts?: { tone?: ToastPayload['tone']; actionLabel?: string; onAction?: () => void }
+    ) => {
+      setToast({
+        id: Date.now() + Math.random(),
+        message,
+        tone: opts?.tone ?? 'success',
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+      });
+    },
+    []
+  );
 
   type UndoState = {
     annotationsByDataset: Record<string, Record<string, ReviewAnnotation>>;
@@ -332,6 +378,8 @@ export function App() {
   const [isSnapshotsOpen, setIsSnapshotsOpen] = useState(false);
   const [isBriefingOpen, setIsBriefingOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
+  const [isExportWizardOpen, setIsExportWizardOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
   const [scorecardListingId, setScorecardListingId] = useState<string | null>(null);
 
   // Persist updates to localStorage
@@ -413,6 +461,21 @@ export function App() {
     saveClusterStatusesByDataset(clusterStatusesByDataset);
   }, [clusterStatusesByDataset]);
 
+  useEffect(() => {
+    saveInterventions(interventions);
+  }, [interventions]);
+
+  useEffect(() => {
+    saveSavedQueries(savedQueries);
+  }, [savedQueries]);
+
+  useEffect(() => {
+    saveThemeMode(themeMode);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', themeMode === 'dark');
+    }
+  }, [themeMode]);
+
   // Sync URL query params gently with active view & filters
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -479,6 +542,8 @@ export function App() {
         setIsSnapshotsOpen(false);
         setIsBriefingOpen(false);
         setIsTemplatesOpen(false);
+        setIsExportWizardOpen(false);
+        setIsTourOpen(false);
         setScorecardListingId(null);
         setDetailListingId(null);
         return;
@@ -530,6 +595,10 @@ export function App() {
         case 'i':
         case 'I':
           setIsImporterOpen((prev) => !prev);
+          break;
+        case 'd':
+        case 'D':
+          setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
           break;
         case '?':
           setIsShortcutsOpen((prev) => !prev);
@@ -792,6 +861,29 @@ export function App() {
   const hostMetrics = useMemo(
     () => computeHostMetrics(filteredReviews, listingMetaMap, thresholds),
     [filteredReviews, listingMetaMap, thresholds]
+  );
+
+  const momentumPoints = useMemo(
+    () => computeMomentumMatrix(allListings, filteredReviews, thresholds),
+    [allListings, filteredReviews, thresholds]
+  );
+
+  const detectedChangePoint = useMemo(
+    () => detectChangePoint(monthlyTrends),
+    [monthlyTrends]
+  );
+
+  const hostPortfolioRows = useMemo(
+    () =>
+      computeHostPortfolio(
+        hostMetrics,
+        allListings,
+        filteredReviews,
+        listingGoals,
+        activeAnnotations,
+        topicDefinitions
+      ),
+    [hostMetrics, allListings, filteredReviews, listingGoals, activeAnnotations, topicDefinitions]
   );
 
   const filteredMismatches = useMemo(
@@ -1127,12 +1219,16 @@ export function App() {
     setListingGoals(DEFAULT_LISTING_GOALS);
     setCollapsedGroups(DEFAULT_COLLAPSED_GROUPS);
     setClusterStatusesByDataset({});
+    setInterventions(DEFAULT_INTERVENTIONS);
+    setSavedQueries(DEFAULT_SAVED_QUERIES);
+    setThemeMode('light');
     setPinnedListingIds([]);
     setUndoPast([]);
     setUndoFuture([]);
     setActiveDatasetId('seattle_airbnb');
     setFilters(EMPTY_FILTERS);
-  }, []);
+    showToast('Cleared local workspace data', { tone: 'info' });
+  }, [showToast]);
 
   const handleBuildBackup = useCallback(
     () =>
@@ -1156,6 +1252,9 @@ export function App() {
         listingGoals,
         collapsedGroups,
         clusterStatusesByDataset,
+        interventions,
+        savedQueries,
+        themeMode,
       }),
     [
       thresholds,
@@ -1177,6 +1276,9 @@ export function App() {
       listingGoals,
       collapsedGroups,
       clusterStatusesByDataset,
+      interventions,
+      savedQueries,
+      themeMode,
     ]
   );
 
@@ -1208,8 +1310,12 @@ export function App() {
     if (payload.clusterStatusesByDataset) {
       setClusterStatusesByDataset(payload.clusterStatusesByDataset);
     }
+    if (payload.interventions) setInterventions(payload.interventions);
+    if (payload.savedQueries) setSavedQueries(payload.savedQueries);
+    if (payload.themeMode) setThemeMode(payload.themeMode);
     setFilters(EMPTY_FILTERS);
-  }, []);
+    showToast('Restored workspace backup');
+  }, [showToast]);
 
   const handleCaptureSnapshot = useCallback(
     (name: string) => {
@@ -1283,6 +1389,7 @@ export function App() {
       setListingGoals(last.listingGoals);
       setCustomLexicon(last.customLexicon);
       setTopicDefinitions(last.topicDefinitions);
+      showToast('Undid last change', { tone: 'undo' });
       return prev.slice(0, -1);
     });
   }, [
@@ -1293,6 +1400,7 @@ export function App() {
     listingGoals,
     customLexicon,
     topicDefinitions,
+    showToast,
   ]);
 
   const handleRedo = useCallback(() => {
@@ -1316,6 +1424,7 @@ export function App() {
       setListingGoals(next.listingGoals);
       setCustomLexicon(next.customLexicon);
       setTopicDefinitions(next.topicDefinitions);
+      showToast('Redid change', { tone: 'undo' });
       return prev.slice(1);
     });
   }, [
@@ -1326,6 +1435,7 @@ export function App() {
     listingGoals,
     customLexicon,
     topicDefinitions,
+    showToast,
   ]);
 
   useEffect(() => {
@@ -1345,17 +1455,84 @@ export function App() {
       const key = String(reviewId);
       setAnnotationsByDataset((prev) => {
         const dsMap = prev[activeDatasetId] ?? {};
+        const existing = dsMap[key] ?? {};
+        const nextTags = patch.tags ?? existing.tags ?? [];
+        const hadFollowUp = (existing.tags ?? []).includes('Follow-up');
+        const hasFollowUp = nextTags.includes('Follow-up');
+        const followUpSince =
+          hasFollowUp && !hadFollowUp && !patch.followUpSince && !existing.followUpSince
+            ? new Date().toISOString().slice(0, 10)
+            : hasFollowUp
+            ? patch.followUpSince ?? existing.followUpSince
+            : undefined;
         return {
           ...prev,
           [activeDatasetId]: {
             ...dsMap,
-            [key]: { ...(dsMap[key] ?? {}), ...patch },
+            [key]: { ...existing, ...patch, followUpSince },
           },
         };
       });
+      if (patch.starred !== undefined) {
+        showToast(patch.starred ? 'Starred review' : 'Removed star', {
+          actionLabel: 'Undo',
+          onAction: () => document.dispatchEvent(new CustomEvent('seattle-stays-undo')),
+        });
+      }
     },
-    [activeDatasetId, pushUndoSnapshot]
+    [activeDatasetId, pushUndoSnapshot, showToast]
   );
+
+  const handleAddIntervention = useCallback(
+    (entry: Omit<InterventionEntry, 'id'>) => {
+      const next: InterventionEntry = { ...entry, id: `int-${Date.now()}` };
+      setInterventions((prev) => [next, ...prev]);
+      showToast(`Logged intervention: ${next.title}`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteIntervention = useCallback(
+    (id: string) => {
+      setInterventions((prev) => prev.filter((item) => item.id !== id));
+      showToast('Removed intervention milestone', { tone: 'info' });
+    },
+    [showToast]
+  );
+
+  const handleSaveQueryPreset = useCallback(
+    (label: string, query: string) => {
+      const cleanLabel = label.trim();
+      const cleanQuery = query.trim();
+      if (!cleanLabel || !cleanQuery) return;
+      const preset: SavedQueryPreset = {
+        id: `q-${Date.now()}`,
+        label: cleanLabel,
+        query: cleanQuery,
+      };
+      setSavedQueries((prev) => [preset, ...prev]);
+      showToast(`Saved search preset "${cleanLabel}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteQueryPreset = useCallback(
+    (id: string) => {
+      setSavedQueries((prev) => prev.filter((q) => q.id !== id));
+      showToast('Deleted search preset', { tone: 'info' });
+    },
+    [showToast]
+  );
+
+  const handleToggleTheme = useCallback(() => {
+    setThemeMode((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      showToast(next === 'dark' ? 'Slate-pine dark mode enabled' : 'Light reading mode enabled', {
+        tone: 'info',
+      });
+      return next;
+    });
+  }, [showToast]);
 
   const handleAddCustomTag = useCallback((tag: string) => {
     const clean = tag.trim();
@@ -1759,6 +1936,10 @@ export function App() {
           onOpenBriefing={() => setIsBriefingOpen(true)}
           onShareView={handleShareView}
           onExportHtmlReport={handleExportHtmlReport}
+          onOpenExportWizard={() => setIsExportWizardOpen(true)}
+          onOpenTour={() => setIsTourOpen(true)}
+          themeMode={themeMode}
+          onToggleTheme={handleToggleTheme}
           canUndo={undoPast.length > 0}
           canRedo={undoFuture.length > 0}
           onUndo={handleUndo}
@@ -1919,6 +2100,23 @@ export function App() {
                 />
               )}
 
+              {momentumPoints.length > 0 && (
+                <MomentumMatrix
+                  points={momentumPoints}
+                  thresholds={thresholds}
+                  onSelectListing={(id) => setDetailListingId(id)}
+                />
+              )}
+
+              <InterventionTracker
+                interventions={interventions}
+                listings={allListings}
+                reviews={datasetReviews}
+                thresholds={thresholds}
+                onAddIntervention={handleAddIntervention}
+                onDeleteIntervention={handleDeleteIntervention}
+              />
+
               {overviewSections.periodCompare && (
                 <PeriodComparison
                   comparison={periodComparison}
@@ -2019,6 +2217,17 @@ export function App() {
                   hosts={hostMetrics}
                   thresholds={thresholds}
                   onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                />
+              )}
+
+              {hostPortfolioRows.length > 0 && (
+                <HostPortfolioPanel
+                  rows={hostPortfolioRows}
+                  thresholds={thresholds}
+                  onFilterHost={(hostName) => {
+                    const match = allListings.find((l) => l.hostName === hostName);
+                    if (match) handleUpdateFilters({ listingId: match.listingId });
+                  }}
                 />
               )}
             </CollapsibleGroup>
@@ -2260,6 +2469,10 @@ export function App() {
             onUpdateAnnotation={handleUpdateAnnotation}
             onAddCustomTag={handleAddCustomTag}
             onUpdateFieldOverride={handleUpdateFieldOverride}
+            savedQueries={savedQueries}
+            onSaveQueryPreset={handleSaveQueryPreset}
+            onDeleteQueryPreset={handleDeleteQueryPreset}
+            onOpenExportWizard={() => setIsExportWizardOpen(true)}
           />
         )}
 
@@ -2486,6 +2699,33 @@ export function App() {
         onOpenDetail={(id) => setDetailListingId(id)}
         onComparePinned={handleComparePinned}
       />
+
+      <CsvExportWizardModal
+        isOpen={isExportWizardOpen}
+        onClose={() => setIsExportWizardOpen(false)}
+        reviews={filteredReviews}
+        listingTitleMap={listingTitleMap}
+        topicDefinitions={topicDefinitions}
+        annotations={activeAnnotations}
+        onExported={(rows, cols) => showToast(`Exported ${rows} rows × ${cols} columns to CSV`)}
+      />
+
+      <InsightTourModal
+        isOpen={isTourOpen}
+        onClose={() => setIsTourOpen(false)}
+        datasetLabel={datasetLabel}
+        reviewCount={overview.total}
+        meanCompound={overview.avgCompound}
+        positiveShare={overview.positivePct}
+        mismatchCount={filteredMismatches.length}
+        openFollowUpCount={openFollowUpCount}
+        momentumPoints={momentumPoints}
+        changePoint={detectedChangePoint}
+        onSelectTab={setActiveTab}
+        onOpenBriefing={() => setIsBriefingOpen(true)}
+      />
+
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

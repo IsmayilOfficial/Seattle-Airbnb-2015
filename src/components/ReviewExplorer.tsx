@@ -24,6 +24,7 @@ import {
   ReviewAnnotation,
   ReviewFieldOverride,
   ReviewRecord,
+  SavedQueryPreset,
   SentimentCategory,
   SentimentThresholds,
   TopicDefinition,
@@ -62,6 +63,10 @@ interface ReviewExplorerProps {
   onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
   onAddCustomTag: (tag: string) => void;
   onUpdateFieldOverride: (reviewId: string | number, patch: ReviewFieldOverride) => void;
+  savedQueries?: SavedQueryPreset[];
+  onSaveQueryPreset?: (label: string, query: string) => void;
+  onDeleteQueryPreset?: (id: string) => void;
+  onOpenExportWizard?: () => void;
 }
 
 export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
@@ -85,6 +90,10 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   onUpdateAnnotation,
   onAddCustomTag,
   onUpdateFieldOverride,
+  savedQueries = [],
+  onSaveQueryPreset,
+  onDeleteQueryPreset,
+  onOpenExportWizard,
 }) => {
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
@@ -92,6 +101,8 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const [sentenceMode, setSentenceMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+  const [savingQuery, setSavingQuery] = useState(false);
+  const [queryPresetName, setQueryPresetName] = useState('');
 
   const queryMeta = useMemo(
     () => compileBooleanQuery(filters.search).meta,
@@ -370,11 +381,22 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             type="button"
             onClick={() => exportRowsCSV(sorted, 'seattle_stays_reviews')}
             disabled={sorted.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Download CSV
+            CSV
           </button>
+
+          {onOpenExportWizard && (
+            <button
+              type="button"
+              onClick={onOpenExportWizard}
+              disabled={sorted.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#1E5B4C] hover:bg-[#16463A] text-white disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Export wizard
+            </button>
+          )}
         </div>
       </div>
 
@@ -513,6 +535,91 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             </span>
           )}
         </div>
+
+        {/* Saved boolean query presets */}
+        {(savedQueries.length > 0 || (onSaveQueryPreset && filters.search.trim())) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+            <span className="text-[#64726D] mr-0.5">Presets:</span>
+            {savedQueries.map((preset) => {
+              const isActive = filters.search.trim() === preset.query;
+              return (
+                <span
+                  key={preset.id}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${
+                    isActive
+                      ? 'bg-[#EBF3F0] border-[#1E5B4C] text-[#1E5B4C] font-semibold'
+                      : 'bg-white border-[#E2E6E3] text-[#475550]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onUpdateFilters({ search: isActive ? '' : preset.query })}
+                    className="cursor-pointer hover:text-[#1E5B4C]"
+                    title={preset.query}
+                  >
+                    {preset.label}
+                  </button>
+                  {onDeleteQueryPreset && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteQueryPreset(preset.id)}
+                      aria-label={`Delete preset ${preset.label}`}
+                      className="text-[#94ACA3] hover:text-[#BE123C] cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+
+            {onSaveQueryPreset && filters.search.trim() && (
+              savingQuery ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!queryPresetName.trim()) return;
+                    onSaveQueryPreset(queryPresetName.trim(), filters.search.trim());
+                    setQueryPresetName('');
+                    setSavingQuery(false);
+                  }}
+                  className="inline-flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    value={queryPresetName}
+                    onChange={(e) => setQueryPresetName(e.target.value)}
+                    placeholder="Preset name…"
+                    className="w-28 px-2 py-0.5 rounded bg-white border border-[#1E5B4C] text-[11px] text-[#14231F]"
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-0.5 rounded bg-[#1E5B4C] text-white text-[10px] font-medium cursor-pointer"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSavingQuery(false)}
+                    className="text-[#64726D] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSavingQuery(true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-dashed border-[#CBD3CE] text-[#1E5B4C] hover:border-[#1E5B4C] cursor-pointer"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  Save query
+                </button>
+              )
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bulk selection bar + legend */}

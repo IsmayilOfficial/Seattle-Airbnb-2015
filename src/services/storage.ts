@@ -5,6 +5,7 @@ import {
   CustomLexiconMap,
   CustomReplyTemplate,
   DensityMode,
+  InterventionEntry,
   ListingGoals,
   OverviewSectionVisibility,
   RawReviewRecord,
@@ -12,7 +13,9 @@ import {
   ReviewFieldOverride,
   SavedBookmark,
   SavedCustomDataset,
+  SavedQueryPreset,
   SentimentThresholds,
+  ThemeMode,
   TopicDefinition,
   WorkspaceBackupPayload,
 } from '../types';
@@ -39,7 +42,27 @@ const KEYS = {
   LISTING_GOALS: 'seattle_stays_listing_goals_v1',
   COLLAPSED_GROUPS: 'seattle_stays_collapsed_groups_v1',
   CLUSTER_STATUSES: 'seattle_stays_cluster_statuses_v1',
+  INTERVENTIONS: 'seattle_stays_interventions_v1',
+  SAVED_QUERIES: 'seattle_stays_saved_queries_v1',
+  THEME_MODE: 'seattle_stays_theme_mode_v1',
 };
+
+export const DEFAULT_SAVED_QUERIES: SavedQueryPreset[] = [
+  { id: 'q-noise', label: 'Noise w/o quiet', query: 'noise AND NOT quiet' },
+  { id: 'q-clean', label: 'Spotless / clean', query: 'clean OR spotless' },
+  { id: 'q-checkin', label: 'Check-in friction', query: '(checkin OR "check-in" OR keys) AND NOT easy' },
+  { id: 'q-wifi', label: 'Remote work / WiFi', query: 'wifi OR desk OR remote' },
+];
+
+export const DEFAULT_INTERVENTIONS: InterventionEntry[] = [
+  {
+    id: 'int-soundproof',
+    title: 'Added acoustic door seals & white-noise units',
+    date: '2015-08-01',
+    listingId: '',
+    note: 'Baseline sample milestone to preview before vs. after sentiment shift.',
+  },
+];
 
 export const DEFAULT_REVIEW_TAGS = ['Follow-up', 'Resolved', 'Highlight'];
 
@@ -298,6 +321,14 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       parsed.clusterStatusesByDataset && typeof parsed.clusterStatusesByDataset === 'object'
         ? parsed.clusterStatusesByDataset
         : {},
+    interventions: Array.isArray(parsed.interventions)
+      ? parsed.interventions
+      : DEFAULT_INTERVENTIONS,
+    savedQueries:
+      Array.isArray(parsed.savedQueries) && parsed.savedQueries.length > 0
+        ? parsed.savedQueries
+        : DEFAULT_SAVED_QUERIES,
+    themeMode: parsed.themeMode === 'dark' ? 'dark' : 'light',
   };
 }
 
@@ -433,6 +464,35 @@ export function saveClusterStatusesByDataset(
   map: Record<string, Record<string, ClusterStatusEntry>>
 ): void {
   safeWrite(KEYS.CLUSTER_STATUSES, map);
+}
+
+export function loadInterventions(): InterventionEntry[] {
+  const data = safeRead<InterventionEntry[] | null>(KEYS.INTERVENTIONS, null);
+  if (Array.isArray(data)) return data.filter((i) => i && i.id && i.title && i.date);
+  return DEFAULT_INTERVENTIONS;
+}
+
+export function saveInterventions(items: InterventionEntry[]): void {
+  safeWrite(KEYS.INTERVENTIONS, items);
+}
+
+export function loadSavedQueries(): SavedQueryPreset[] {
+  const data = safeRead<SavedQueryPreset[] | null>(KEYS.SAVED_QUERIES, null);
+  if (Array.isArray(data)) return data.filter((q) => q && q.id && q.label && q.query);
+  return DEFAULT_SAVED_QUERIES;
+}
+
+export function saveSavedQueries(items: SavedQueryPreset[]): void {
+  safeWrite(KEYS.SAVED_QUERIES, items);
+}
+
+export function loadThemeMode(): ThemeMode {
+  const val = safeRead<ThemeMode>(KEYS.THEME_MODE, 'light');
+  return val === 'dark' ? 'dark' : 'light';
+}
+
+export function saveThemeMode(mode: ThemeMode): void {
+  safeWrite(KEYS.THEME_MODE, mode);
 }
 
 export function clearAllLocalData(): void {

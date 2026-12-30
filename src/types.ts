@@ -315,6 +315,7 @@ export interface ReviewAnnotation {
   starred?: boolean;
   note?: string;
   tags?: string[];
+  followUpSince?: string;
 }
 
 export interface ReviewFieldOverride {
@@ -521,6 +522,63 @@ export interface TrendAnomaly {
   baselineMean: number;
 }
 
+export interface InterventionEntry {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  listingId: string; // '' or 'all' for portfolio-wide
+  note?: string;
+}
+
+export interface SavedQueryPreset {
+  id: string;
+  label: string;
+  query: string;
+}
+
+export interface ForecastPoint {
+  month: string;
+  label: string;
+  forecast: number;
+  upper: number;
+  lower: number;
+}
+
+export interface ChangePointResult {
+  month: string;
+  label: string;
+  beforeMean: number;
+  afterMean: number;
+  delta: number;
+  beforeCount: number;
+  afterCount: number;
+}
+
+export interface MomentumPoint {
+  listingId: string;
+  title: string;
+  neighborhood: string;
+  avgCompound: number;
+  momentum: number; // second half minus first half
+  reviewCount: number;
+  quadrant: 'star' | 'rising' | 'watch' | 'at_risk';
+}
+
+export interface HostPortfolioRow {
+  hostName: string;
+  listingCount: number;
+  reviewCount: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  passCount: number;
+  missCount: number;
+  openFollowUps: number;
+  worstTopic: string;
+}
+
+export type ThemeMode = 'light' | 'dark';
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -543,4 +601,7 @@ export interface WorkspaceBackupPayload {
   listingGoals?: ListingGoals;
   collapsedGroups?: Record<string, boolean>;
   clusterStatusesByDataset?: Record<string, Record<string, ClusterStatusEntry>>;
+  interventions?: InterventionEntry[];
+  savedQueries?: SavedQueryPreset[];
+  themeMode?: ThemeMode;
 }
