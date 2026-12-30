@@ -1,177 +1,223 @@
-import React, { useState } from 'react';
-import { Award, Star, TrendingUp, MessageSquare, ExternalLink, ChevronDown, ChevronUp, Quote } from 'lucide-react';
-import { ListingMetrics, ReviewRecord } from '../types';
+import React, { useState, useMemo } from 'react';
+import { ArrowUpDown, GitCompare } from 'lucide-react';
+import { ListingMetrics, SentimentThresholds } from '../types';
 
 interface TopListingsProps {
   listings: ListingMetrics[];
+  thresholds: SentimentThresholds;
+  activeListingId: string;
+  activeNeighborhood: string;
   onSelectListing: (listingId: string) => void;
-  activeListingFilter?: string;
+  onSelectNeighborhood: (neighborhood: string) => void;
+  onCompareListing: (listingId: string) => void;
+  compact?: boolean;
+  onViewAll?: () => void;
 }
+
+type SortKey = 'sentiment' | 'rating' | 'reviews' | 'positive' | 'price';
 
 export const TopListings: React.FC<TopListingsProps> = ({
   listings,
+  thresholds,
+  activeListingId,
+  activeNeighborhood,
   onSelectListing,
-  activeListingFilter,
+  onSelectNeighborhood,
+  onCompareListing,
+  compact = false,
+  onViewAll,
 }) => {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>('sentiment');
 
-  const toggleExpand = (id: string) => {
-    setExpandedId(expandedId === id ? null : id);
-  };
+  const neighborhoods = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of listings) {
+      if (l.neighborhood) set.add(l.neighborhood);
+    }
+    return Array.from(set).sort();
+  }, [listings]);
+
+  const displayed = useMemo(() => {
+    const list = activeNeighborhood
+      ? listings.filter((l) => l.neighborhood === activeNeighborhood)
+      : [...listings];
+
+    list.sort((a, b) => {
+      switch (sortKey) {
+        case 'rating':
+          return (b.avgRating ?? -1) - (a.avgRating ?? -1);
+        case 'reviews':
+          return b.reviewCount - a.reviewCount;
+        case 'positive':
+          return b.positivePct - a.positivePct;
+        case 'price':
+          return (b.nightlyPrice ?? 0) - (a.nightlyPrice ?? 0);
+        default:
+          return b.avgCompound - a.avgCompound;
+      }
+    });
+
+    return compact ? list.slice(0, 6) : list;
+  }, [listings, activeNeighborhood, sortKey, compact]);
+
+  const hasRatings = listings.some((l) => l.avgRating !== null);
+  const hasPrices = listings.some((l) => Boolean(l.nightlyPrice));
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-6 border-b border-slate-800 gap-2">
+    <section className="bg-white border border-[#E2E6E3] rounded-xl overflow-hidden">
+      <div className="p-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E6E3]">
         <div>
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-            <Award className="w-5 h-5 text-amber-400" />
-            Top Listings Ranked by Sentiment Polarity
+          <h2 className="font-display text-lg font-semibold text-[#14231F]">
+            {compact ? 'Top listings' : 'Listings leaderboard'}
           </h2>
-          <p className="text-xs text-slate-400">
-            Replicating Notebook Cell 16 analysis: Grouping compound sentiment polarity ratings by listing ID
+          <p className="text-xs text-[#64726D] mt-0.5">
+            {compact
+              ? 'Highest mean VADER sentiment across current dataset.'
+              : 'Click any row to filter reviews, or send a listing to side-by-side compare.'}
           </p>
         </div>
 
-        {activeListingFilter && (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">Filtering listing:</span>
-            <span className="font-mono text-rose-400 font-bold">{activeListingFilter}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {!compact && neighborhoods.length > 0 && (
+            <select
+              aria-label="Filter by neighborhood"
+              value={activeNeighborhood}
+              onChange={(e) => onSelectNeighborhood(e.target.value)}
+              className="px-3 py-1.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+            >
+              <option value="">All neighborhoods</option>
+              {neighborhoods.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {!compact && (
+            <div className="inline-flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#64726D]" />
+              <select
+                aria-label="Sort listings"
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
+                className="px-3 py-1.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+              >
+                <option value="sentiment">Sort by sentiment</option>
+                {hasRatings && <option value="rating">Sort by rating</option>}
+                <option value="positive">Sort by % positive</option>
+                <option value="reviews">Sort by review count</option>
+                {hasPrices && <option value="price">Sort by nightly price</option>}
+              </select>
+            </div>
+          )}
+
+          {compact && onViewAll && (
             <button
               type="button"
-              onClick={() => onSelectListing('')}
-              className="text-xs text-slate-400 hover:text-white underline ml-1"
+              onClick={onViewAll}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Clear
+              View all {listings.length}
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      <div className="space-y-3">
-        {listings.map((listing, idx) => {
-          const isTop5 = idx < 5;
-          const isSelected = activeListingFilter === listing.listingId;
-          const isExpanded = expandedId === listing.listingId;
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-[#E2E6E3] text-[11px] font-medium text-[#64726D] bg-[#FAFBFA]">
+              <th className="py-2.5 pl-6 pr-3 w-12">Rank</th>
+              <th className="py-2.5 px-3">Listing</th>
+              {hasRatings && <th className="py-2.5 px-3 text-right">Rating</th>}
+              <th className="py-2.5 px-3 text-right">Reviews</th>
+              <th className="py-2.5 px-3 text-right">Split</th>
+              <th className="py-2.5 px-3 text-right">Sentiment</th>
+              <th className="py-2.5 pl-3 pr-6 text-right w-28">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#ECEFED] text-sm">
+            {displayed.map((listing, idx) => {
+              const isSelected = activeListingId === listing.listingId;
+              const scoreText =
+                listing.avgCompound > 0
+                  ? `+${listing.avgCompound.toFixed(3)}`
+                  : listing.avgCompound.toFixed(3);
+              const scoreClass =
+                listing.avgCompound > thresholds.positive
+                  ? 'text-[#15803D]'
+                  : listing.avgCompound < thresholds.negative
+                  ? 'text-[#BE123C]'
+                  : 'text-[#14231F]';
 
-          return (
-            <div
-              key={listing.listingId}
-              className={`rounded-xl border transition-all ${
-                isSelected
-                  ? 'bg-rose-500/10 border-rose-500/50 shadow-md shadow-rose-500/10'
-                  : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
-              }`}
-            >
-              <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                {/* Left: Rank, ID & Quick Stats */}
-                <div className="flex items-start sm:items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold font-mono text-sm shrink-0 ${
-                      idx === 0
-                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                        : idx === 1
-                        ? 'bg-slate-300/20 text-slate-200 border border-slate-300/40'
-                        : idx === 2
-                        ? 'bg-amber-700/20 text-amber-500 border border-amber-700/40'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
+              return (
+                <tr
+                  key={listing.listingId}
+                  onClick={() => onSelectListing(isSelected ? '' : listing.listingId)}
+                  className={`transition-colors cursor-pointer ${
+                    isSelected ? 'bg-[#EBF3F0]' : 'hover:bg-[#F6F7F5]'
+                  }`}
+                >
+                  <td className="py-3 pl-6 pr-3 font-mono text-xs text-[#64726D] tabular-nums">
+                    {idx + 1}
+                  </td>
+                  <td className="py-3 px-3 min-w-[200px]">
+                    <p className="font-medium text-[#14231F] text-sm leading-snug">
+                      {listing.title}
+                    </p>
+                    <p className="text-xs text-[#64726D] mt-0.5">
+                      {[
+                        listing.neighborhood,
+                        listing.roomType,
+                        listing.nightlyPrice ? `$${listing.nightlyPrice}/nt` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || listing.listingId}
+                    </p>
+                  </td>
+                  {hasRatings && (
+                    <td className="py-3 px-3 text-right font-mono text-xs text-[#14231F] tabular-nums">
+                      {listing.avgRating !== null ? listing.avgRating.toFixed(2) : '—'}
+                    </td>
+                  )}
+                  <td className="py-3 px-3 text-right font-mono text-xs text-[#475550] tabular-nums">
+                    {listing.reviewCount}
+                  </td>
+                  <td className="py-3 px-3 text-right">
+                    <div className="inline-flex flex-col items-end gap-1">
+                      <div className="w-20 h-1.5 bg-[#ECEFED] rounded-full overflow-hidden flex">
+                        <div style={{ width: `${listing.positivePct}%` }} className="bg-[#15803D]" />
+                        <div style={{ width: `${listing.neutralPct}%` }} className="bg-[#D97706]" />
+                        <div style={{ width: `${listing.negativePct}%` }} className="bg-[#BE123C]" />
+                      </div>
+                      <span className="text-[11px] font-mono text-[#64726D] tabular-nums">
+                        {listing.positivePct}% pos
+                      </span>
+                    </div>
+                  </td>
+                  <td className={`py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
+                    {scoreText}
+                  </td>
+                  <td
+                    className="py-3 pl-3 pr-6 text-right"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    #{idx + 1}
-                  </div>
-
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-semibold text-slate-100 text-sm">
-                        {listing.listingId}
-                      </span>
-                      {isTop5 && (
-                        <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                          Top 5
-                        </span>
-                      )}
-                      <span className="text-xs text-slate-400">
-                        ({listing.reviewCount} total reviews)
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 mt-1 text-xs text-slate-400">
-                      <span className="flex items-center gap-1 text-emerald-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                        {listing.positivePct}% Positive
-                      </span>
-                      <span className="flex items-center gap-1 text-amber-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                        {listing.neutralPct}% Neutral
-                      </span>
-                      <span className="flex items-center gap-1 text-rose-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                        {listing.negativePct}% Negative
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right: Scores & Actions */}
-                <div className="flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 pt-3 md:pt-0 border-slate-800">
-                  <div className="text-left md:text-right">
-                    <span className="text-xs text-slate-400 block">Mean Polarity:</span>
-                    <span
-                      className={`text-base font-bold font-mono ${
-                        listing.avgCompound > 0.3
-                          ? 'text-emerald-400'
-                          : listing.avgCompound > 0
-                          ? 'text-teal-400'
-                          : 'text-slate-300'
-                      }`}
-                    >
-                      {listing.avgCompound > 0 ? `+${listing.avgCompound}` : listing.avgCompound}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onSelectListing(isSelected ? '' : listing.listingId)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                        isSelected
-                          ? 'bg-rose-500 text-white border-rose-500'
-                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                      }`}
+                      onClick={() => onCompareListing(listing.listingId)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-[#475550] hover:text-[#1E5B4C] hover:bg-[#EBF3F0] transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      {isSelected ? 'Filtering Active' : 'Filter Reviews'}
+                      <GitCompare className="w-3.5 h-3.5" />
+                      Compare
                     </button>
-
-                    {listing.topReview && (
-                      <button
-                        type="button"
-                        onClick={() => toggleExpand(listing.listingId)}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
-                        title="Show highlight review"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Expandable Top Review Quote */}
-              {isExpanded && listing.topReview && (
-                <div className="px-4 pb-4 pt-1 border-t border-slate-850 bg-slate-900/50 rounded-b-xl">
-                  <div className="flex items-start gap-2 text-xs text-slate-300 italic p-3 rounded-lg bg-slate-950/80 border border-slate-800">
-                    <Quote className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>"{listing.topReview}"</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-    </div>
+    </section>
   );
 };

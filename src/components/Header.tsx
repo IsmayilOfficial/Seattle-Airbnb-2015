@@ -1,180 +1,102 @@
 import React from 'react';
-import { Sparkles, Database, Upload, PlayCircle, BarChart3, HelpCircle } from 'lucide-react';
-import { DatasetType, SentimentOverview } from '../types';
+import { TabKey } from '../types';
 
 interface HeaderProps {
-  currentDataset: DatasetType;
-  onSelectDataset: (type: DatasetType) => void;
-  overview: SentimentOverview;
+  activeTab: TabKey;
+  onSelectTab: (tab: TabKey) => void;
   onOpenImporter: () => void;
-  onOpenTester: () => void;
-  activeTab: 'overview' | 'wordcloud' | 'listings' | 'explorer' | 'tester';
-  setActiveTab: (tab: 'overview' | 'wordcloud' | 'listings' | 'explorer' | 'tester') => void;
 }
 
+const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'listings', label: 'Listings' },
+  { key: 'compare', label: 'Compare' },
+  { key: 'keywords', label: 'Keywords' },
+  { key: 'reviews', label: 'Reviews' },
+];
+
 export const Header: React.FC<HeaderProps> = ({
-  currentDataset,
-  onSelectDataset,
-  overview,
-  onOpenImporter,
-  onOpenTester,
   activeTab,
-  setActiveTab,
+  onSelectTab,
+  onOpenImporter,
 }) => {
   return (
-    <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between py-4 gap-4">
-          {/* Logo & Project Title */}
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-teal-500 p-0.5 shadow-lg shadow-rose-500/20">
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-rose-400" />
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold text-slate-100 tracking-tight">
-                  Seattle Airbnb &amp; Reviews Sentiment
-                </h1>
-                <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
-                  NLTK VADER NLP
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Text analytics, sentiment polarity scoring &amp; word frequency cloud
-              </p>
-            </div>
-          </div>
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E2E6E3]">
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        {/* Zone 1: Single wordmark */}
+        <button
+          type="button"
+          onClick={() => onSelectTab('overview')}
+          className="font-display text-xl font-semibold tracking-tight text-[#14231F] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#1E5B4C] transition-colors"
+        >
+          Seattle Stays
+        </button>
 
-          {/* Quick Metrics & Dataset Selector */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            {/* Dataset Selector */}
-            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-1 text-xs">
-              <span className="px-2 text-slate-400 flex items-center gap-1 font-medium">
-                <Database className="w-3.5 h-3.5 text-slate-400" />
-                Data:
-              </span>
+        {/* Zone 2: Concise single-line navigation links */}
+        <nav
+          aria-label="Primary"
+          className="hidden md:flex items-center gap-7 h-full"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeTab === item.key;
+            return (
               <button
+                key={item.key}
                 type="button"
-                onClick={() => onSelectDataset('bundled')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  currentDataset === 'bundled'
-                    ? 'bg-rose-500 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                onClick={() => onSelectTab(item.key)}
+                className={`relative h-full flex items-center text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-[#1E5B4C] font-semibold'
+                    : 'text-[#475550] hover:text-[#14231F]'
                 }`}
-                title="Original 518 comments from commedy_comment.csv"
               >
-                Repo Dataset (517)
+                {item.label}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#1E5B4C]"
+                  />
+                )}
               </button>
-              <button
-                type="button"
-                onClick={() => onSelectDataset('seattle_airbnb')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  currentDataset === 'seattle_airbnb'
-                    ? 'bg-rose-500 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                }`}
-                title="Curated Seattle Airbnb reviews (Pike Place, Capitol Hill, Queen Anne, etc.)"
-              >
-                Seattle Airbnb (30)
-              </button>
-            </div>
+            );
+          })}
+        </nav>
 
-            {/* Import Button */}
-            <button
-              type="button"
-              onClick={onOpenImporter}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
-            >
-              <Upload className="w-3.5 h-3.5 text-teal-400" />
-              Upload CSV
-            </button>
-
-            {/* Test Sentiment Sandbox Button */}
-            <button
-              type="button"
-              onClick={onOpenTester}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white shadow-sm transition"
-            >
-              <PlayCircle className="w-3.5 h-3.5" />
-              Live Tester
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Navigation */}
-        <div className="flex border-t border-slate-800/80 -mb-px space-x-1 sm:space-x-6 overflow-x-auto text-sm font-medium">
+        {/* Zone 3: Single primary action */}
+        <div className="flex items-center shrink-0">
           <button
             type="button"
-            onClick={() => setActiveTab('overview')}
-            className={`py-3 px-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-              activeTab === 'overview'
-                ? 'border-rose-500 text-rose-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
+            onClick={onOpenImporter}
+            className="px-4 py-2 rounded-lg text-sm font-medium bg-[#1E5B4C] hover:bg-[#16463A] text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <BarChart3 className="w-4 h-4" />
-            Key Research Questions &amp; Stats
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('listings')}
-            className={`py-3 px-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-              activeTab === 'listings'
-                ? 'border-rose-500 text-rose-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
-          >
-            <span>Top Listings Leaderboard</span>
-            <span className="text-xs px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">
-              {overview.topListings.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('wordcloud')}
-            className={`py-3 px-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-              activeTab === 'wordcloud'
-                ? 'border-rose-500 text-rose-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-            WordCloud &amp; Popular Words
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('explorer')}
-            className={`py-3 px-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-              activeTab === 'explorer'
-                ? 'border-rose-500 text-rose-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
-          >
-            <span>Review Explorer Data Table</span>
-            <span className="text-xs px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">
-              {overview.total}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('tester')}
-            className={`py-3 px-2 border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-              activeTab === 'tester'
-                ? 'border-rose-500 text-rose-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
-            }`}
-          >
-            <PlayCircle className="w-4 h-4 text-emerald-400" />
-            Live Polarity Sandbox
+            Import CSV
           </button>
         </div>
       </div>
+
+      {/* Compact horizontal nav for mobile only */}
+      <nav
+        aria-label="Mobile"
+        className="flex md:hidden items-center gap-1 px-4 pb-2 overflow-x-auto border-t border-[#F0F2F0]"
+      >
+        {NAV_ITEMS.map((item) => {
+          const isActive = activeTab === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => onSelectTab(item.key)}
+              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                isActive
+                  ? 'border-[#1E5B4C] text-[#1E5B4C] font-semibold'
+                  : 'border-transparent text-[#475550]'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
     </header>
   );
 };

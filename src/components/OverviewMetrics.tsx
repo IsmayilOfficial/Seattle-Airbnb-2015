@@ -1,155 +1,135 @@
 import React from 'react';
-import { MessageSquare, TrendingUp, Smile, Award, Activity, Sparkles, BookOpen } from 'lucide-react';
-import { SentimentOverview } from '../types';
+import { SentimentOverview, SentimentThresholds } from '../types';
 
 interface OverviewMetricsProps {
   overview: SentimentOverview;
-  totalWordsCount: number;
-  uniqueWordsCount: number;
-  datasetName: string;
+  thresholds: SentimentThresholds;
+  datasetLabel: string;
 }
 
 export const OverviewMetrics: React.FC<OverviewMetricsProps> = ({
   overview,
-  totalWordsCount,
-  uniqueWordsCount,
-  datasetName,
+  thresholds,
+  datasetLabel,
 }) => {
   const {
     total,
     positiveCount,
     positivePct,
-    neutralCount,
     neutralPct,
     negativeCount,
     negativePct,
     avgCompound,
+    avgRating,
+    ratedCount,
     topListings,
   } = overview;
 
-  const topListing = topListings[0];
-
-  // Compound score normalization (maps -1..+1 to 0..100% for progress bar)
-  const compoundNormalizedPct = Math.round(((avgCompound + 1) / 2) * 100);
+  // Normalize -1..+1 to 0..100 for hairline progress bar
+  const compoundPct = Math.round(((avgCompound + 1) / 2) * 100);
+  const posThreshPct = Math.round(((thresholds.positive + 1) / 2) * 100);
+  const negThreshPct = Math.round(((thresholds.negative + 1) / 2) * 100);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {/* Total Reviews Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden group hover:border-slate-700 transition">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-            Total Reviews
-          </span>
-          <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
-            <MessageSquare className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="flex items-baseline gap-2 mb-1">
-          <span className="text-3xl font-extrabold text-slate-100 font-mono tracking-tight">
+    <section
+      aria-label="Key metrics"
+      className="bg-white border border-[#E2E6E3] rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E6E3]"
+    >
+      {/* Total Reviews */}
+      <div className="p-6 flex flex-col justify-between">
+        <div>
+          <p className="text-xs font-medium text-[#64726D]">Total reviews</p>
+          <p className="mt-2 text-3xl font-semibold text-[#14231F] font-mono tracking-tight tabular-nums">
             {total.toLocaleString()}
-          </span>
-          <span className="text-xs text-slate-400">comments</span>
+          </p>
         </div>
-
-        <div className="flex items-center justify-between text-xs text-slate-400 mt-3 pt-2.5 border-t border-slate-800/80">
-          <span className="truncate max-w-[150px]">{datasetName}</span>
-          <span className="font-mono text-emerald-400 font-medium">100% Scored</span>
-        </div>
+        <p className="mt-3 text-xs text-[#64726D] truncate">
+          {topListings.length} listings <span aria-hidden="true">·</span> {datasetLabel}
+        </p>
       </div>
 
-      {/* Average Polarity Compound Score */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden group hover:border-slate-700 transition">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-            Mean Sentiment Score
-          </span>
-          <div className="w-8 h-8 rounded-lg bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
-            <TrendingUp className="w-4 h-4" />
-          </div>
+      {/* Average Rating */}
+      <div className="p-6 flex flex-col justify-between">
+        <div>
+          <p className="text-xs font-medium text-[#64726D]">Average rating</p>
+          <p className="mt-2 text-3xl font-semibold text-[#14231F] font-mono tracking-tight tabular-nums">
+            {avgRating !== null ? (
+              <>
+                {avgRating.toFixed(2)}
+                <span className="text-base font-normal text-[#64726D] ml-1">/ 5</span>
+              </>
+            ) : (
+              <span className="text-2xl text-[#64726D]">Unrated</span>
+            )}
+          </p>
         </div>
+        <p className="mt-3 text-xs text-[#64726D]">
+          {avgRating !== null
+            ? `${ratedCount} rated stays · Guest score`
+            : 'No star column in uploaded dataset'}
+        </p>
+      </div>
 
-        <div className="flex items-baseline gap-2 mb-1">
-          <span
-            className={`text-3xl font-extrabold font-mono tracking-tight ${
-              avgCompound > 0.2
-                ? 'text-emerald-400'
-                : avgCompound >= 0
-                ? 'text-teal-400'
-                : 'text-rose-400'
+      {/* Mean Sentiment Score */}
+      <div className="p-6 flex flex-col justify-between">
+        <div>
+          <p className="text-xs font-medium text-[#64726D]">Mean sentiment score</p>
+          <p
+            className={`mt-2 text-3xl font-semibold font-mono tracking-tight tabular-nums ${
+              avgCompound > thresholds.positive
+                ? 'text-[#15803D]'
+                : avgCompound < thresholds.negative
+                ? 'text-[#BE123C]'
+                : 'text-[#14231F]'
             }`}
           >
-            {avgCompound > 0 ? `+${avgCompound}` : avgCompound}
-          </span>
-          <span className="text-xs text-slate-400">VADER Compound</span>
+            {avgCompound > 0 ? `+${avgCompound.toFixed(3)}` : avgCompound.toFixed(3)}
+          </p>
         </div>
-
-        {/* Polarity Slider Bar (-1.00 to +1.00) */}
-        <div className="mt-3 pt-2.5 border-t border-slate-800/80">
-          <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden relative">
+        <div className="mt-3">
+          <div className="relative h-1.5 w-full bg-[#ECEFED] rounded-full overflow-hidden">
             <div
-              style={{ width: `${compoundNormalizedPct}%` }}
-              className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full"
+              style={{ width: `${compoundPct}%` }}
+              className={`h-full rounded-full transition-all duration-200 ${
+                avgCompound > thresholds.positive
+                  ? 'bg-[#15803D]'
+                  : avgCompound < thresholds.negative
+                  ? 'bg-[#BE123C]'
+                  : 'bg-[#1E5B4C]'
+              }`}
+            />
+            <span
+              aria-hidden="true"
+              style={{ left: `${negThreshPct}%` }}
+              className="absolute top-0 bottom-0 w-px bg-[#BE123C]/60"
+            />
+            <span
+              aria-hidden="true"
+              style={{ left: `${posThreshPct}%` }}
+              className="absolute top-0 bottom-0 w-px bg-[#15803D]/60"
             />
           </div>
-          <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-            <span>-1.0 (Neg)</span>
-            <span>0.0 (Neu)</span>
-            <span>+1.0 (Pos)</span>
-          </div>
+          <p className="mt-1.5 text-[11px] font-mono text-[#64726D] flex justify-between">
+            <span>-1.0</span>
+            <span>0.0</span>
+            <span>+1.0</span>
+          </p>
         </div>
       </div>
 
-      {/* Positive Satisfaction Rate */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden group hover:border-slate-700 transition">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-            Positive Satisfaction
-          </span>
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-            <Smile className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="flex items-baseline gap-2 mb-1">
-          <span className="text-3xl font-extrabold text-emerald-400 font-mono tracking-tight">
+      {/* Sentiment Balance */}
+      <div className="p-6 flex flex-col justify-between">
+        <div>
+          <p className="text-xs font-medium text-[#64726D]">Positive share</p>
+          <p className="mt-2 text-3xl font-semibold text-[#15803D] font-mono tracking-tight tabular-nums">
             {positivePct}%
-          </span>
-          <span className="text-xs text-slate-400">
-            ({positiveCount} reviews)
-          </span>
+          </p>
         </div>
-
-        <div className="flex items-center justify-between text-xs text-slate-400 mt-3 pt-2.5 border-t border-slate-800/80">
-          <span>Neutral: {neutralPct}%</span>
-          <span className="text-rose-400">Negative: {negativePct}%</span>
-        </div>
+        <p className="mt-3 text-xs text-[#64726D] tabular-nums">
+          {positiveCount} positive <span aria-hidden="true">·</span> {neutralPct}% neutral{' '}
+          <span aria-hidden="true">·</span> {negativeCount} negative ({negativePct}%)
+        </p>
       </div>
-
-      {/* Top Listing Rank Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden group hover:border-slate-700 transition">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-            #1 Top Ranked Listing
-          </span>
-          <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-            <Award className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="flex items-baseline gap-2 mb-1 truncate">
-          <span className="text-xl font-bold text-slate-100 font-mono truncate" title={topListing?.listingId}>
-            {topListing ? topListing.listingId : 'N/A'}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between text-xs text-slate-400 mt-3 pt-2.5 border-t border-slate-800/80 font-mono">
-          <span className="text-emerald-400 font-semibold">
-            {topListing ? `+${topListing.avgCompound.toFixed(3)} Score` : '0'}
-          </span>
-          <span>{topListing?.reviewCount} reviews</span>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 };

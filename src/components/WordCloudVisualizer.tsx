@@ -1,182 +1,155 @@
-import React, { useState, useMemo } from 'react';
-import { Cloud, Search, Filter, Hash, Eye, Sparkles, SlidersHorizontal, Check } from 'lucide-react';
-import { WordFrequency, ReviewRecord } from '../types';
+import React, { useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
+import { ReviewRecord, SentimentCategory, SentimentThresholds } from '../types';
 import { computeWordFrequencies, DEFAULT_STOPWORDS } from '../services/textAnalytics';
 
 interface WordCloudVisualizerProps {
   reviews: ReviewRecord[];
-  onSelectWord: (word: string) => void;
-  activeWordFilter?: string;
+  thresholds: SentimentThresholds;
+  activeKeyword: string;
+  onSelectKeyword: (word: string) => void;
+  compact?: boolean;
+  onViewAll?: () => void;
 }
 
 export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
   reviews,
-  onSelectWord,
-  activeWordFilter,
+  thresholds,
+  activeKeyword,
+  onSelectKeyword,
+  compact = false,
+  onViewAll,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [sentimentFilter, setSentimentFilter] = useState<'all' | 'positive' | 'neutral' | 'negative'>('all');
-  const [minWordLength, setMinWordLength] = useState<number>(3);
-  const [maxWords, setMaxWords] = useState<number>(100);
-  const [useStopwords, setUseStopwords] = useState<boolean>(true);
+  const [sentimentFilter, setSentimentFilter] = useState<'all' | SentimentCategory>('all');
+  const [useStopwords, setUseStopwords] = useState(true);
 
-  // Compute frequencies
   const words = useMemo(() => {
     return computeWordFrequencies(reviews, {
       stopwords: useStopwords ? DEFAULT_STOPWORDS : new Set(),
-      minWordLength,
-      maxWords,
+      minWordLength: 3,
+      maxWords: compact ? 36 : 85,
       filterSentiment: sentimentFilter,
+      thresholds,
     });
-  }, [reviews, useStopwords, minWordLength, maxWords, sentimentFilter]);
+  }, [reviews, useStopwords, compact, sentimentFilter, thresholds]);
 
-  // Filtered by search
   const filteredWords = useMemo(() => {
     if (!searchTerm.trim()) return words;
     const q = searchTerm.toLowerCase();
     return words.filter((w) => w.text.includes(q));
   }, [words, searchTerm]);
 
-  // Max count for scaling word sizes
-  const maxCount = useMemo(() => {
-    return Math.max(...words.map((w) => w.count), 1);
-  }, [words]);
+  const maxCount = Math.max(...words.map((w) => w.count), 1);
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-      <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 mb-6 border-b border-slate-800 gap-4">
+    <section className="bg-white border border-[#E2E6E3] rounded-xl p-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-[#E2E6E3]">
         <div>
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-            <Cloud className="w-5 h-5 text-teal-400" />
-            Most Popular Words &amp; Interactive WordCloud
+          <h2 className="font-display text-lg font-semibold text-[#14231F]">
+            {compact ? 'Frequent keywords' : 'Keyword explorer'}
           </h2>
-          <p className="text-xs text-slate-400">
-            Replicating WordCloud NLP text analytics from Notebook Cell 21. Word font size reflects review occurrence frequency.
+          <p className="text-xs text-[#64726D] mt-0.5">
+            Size indicates mention count; color reflects sentiment context. Click any term to filter reviews.
           </p>
         </div>
 
-        {/* Filter controls */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Search box */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search words..."
-              className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500/50"
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!compact && (
+            <>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#64726D]" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Find keyword…"
+                  className="pl-8 pr-3 py-1.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] placeholder-[#64726D] w-36 focus:border-[#1E5B4C]"
+                />
+              </div>
 
-          {/* Sentiment Filter */}
-          <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => setSentimentFilter('all')}
-              className={`px-2 py-1 rounded text-xs font-medium transition ${
-                sentimentFilter === 'all'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => setSentimentFilter('positive')}
-              className={`px-2 py-1 rounded text-xs font-medium transition ${
-                sentimentFilter === 'positive'
-                  ? 'bg-emerald-500/20 text-emerald-400 font-semibold'
-                  : 'text-slate-400 hover:text-emerald-400'
-              }`}
-            >
-              Pos
-            </button>
-            <button
-              type="button"
-              onClick={() => setSentimentFilter('negative')}
-              className={`px-2 py-1 rounded text-xs font-medium transition ${
-                sentimentFilter === 'negative'
-                  ? 'bg-rose-500/20 text-rose-400 font-semibold'
-                  : 'text-slate-400 hover:text-rose-400'
-              }`}
-            >
-              Neg
-            </button>
-          </div>
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-[#EAECE9]">
+                {(['all', 'positive', 'neutral', 'negative'] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSentimentFilter(key)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer ${
+                      sentimentFilter === key
+                        ? 'bg-white text-[#14231F] shadow-sm'
+                        : 'text-[#475550] hover:text-[#14231F]'
+                    }`}
+                  >
+                    {key}
+                  </button>
+                ))}
+              </div>
 
-          {/* Stopwords Toggle */}
-          <button
-            type="button"
-            onClick={() => setUseStopwords(!useStopwords)}
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition ${
-              useStopwords
-                ? 'bg-teal-500/10 text-teal-400 border-teal-500/30'
-                : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700'
-            }`}
-            title="Filter out common English words (the, is, and, etc.)"
-          >
-            <Filter className="w-3.5 h-3.5" />
-            {useStopwords ? 'Stopwords Filtered' : 'All Words'}
-          </button>
+              <button
+                type="button"
+                onClick={() => setUseStopwords((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  useStopwords
+                    ? 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
+                    : 'bg-white border-[#E2E6E3] text-[#475550]'
+                }`}
+              >
+                {useStopwords ? 'Common words hidden' : 'Showing all words'}
+              </button>
+            </>
+          )}
+
+          {compact && onViewAll && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open keyword view
+            </button>
+          )}
         </div>
       </div>
 
-      {activeWordFilter && (
-        <div className="mb-4 p-2.5 rounded-lg bg-teal-500/10 border border-teal-500/20 flex items-center justify-between text-xs text-teal-300">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-teal-400" />
-            <span>
-              Active Word Filter: <strong className="font-mono text-white">"{activeWordFilter}"</strong>
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onSelectWord('')}
-            className="hover:underline font-semibold"
-          >
-            Clear Filter
-          </button>
-        </div>
-      )}
-
-      {/* Main Visual WordCloud Box */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* WordCloud Canvas Area */}
-        <div className="lg:col-span-8 bg-slate-950 border border-slate-800/80 rounded-xl p-6 min-h-[360px] flex flex-wrap items-center justify-center content-center gap-x-4 gap-y-3 relative overflow-hidden">
+      <div className={compact ? 'pt-5' : 'pt-6 grid grid-cols-1 lg:grid-cols-12 gap-8'}>
+        {/* Word cloud canvas */}
+        <div
+          className={`${
+            compact ? '' : 'lg:col-span-8'
+          } flex flex-wrap items-baseline justify-center content-center gap-x-4 gap-y-2.5 min-h-[240px] py-4`}
+        >
           {filteredWords.length === 0 ? (
-            <div className="text-center text-slate-500 py-12">
-              <Cloud className="w-8 h-8 mx-auto mb-2 opacity-50" />
-              <p className="text-sm">No words match the selected filters</p>
-            </div>
+            <p className="text-sm text-[#64726D] py-10">
+              No keywords match the current filter.
+            </p>
           ) : (
             filteredWords.map((item) => {
-              // Scale font size smoothly between 12px (text-xs) and 36px (text-4xl)
               const ratio = item.count / maxCount;
-              const fontSize = Math.max(12, Math.min(36, Math.round(13 + ratio * 24)));
-              const isSelected = activeWordFilter === item.text;
+              const fontSize = compact
+                ? Math.round(13 + ratio * 18)
+                : Math.round(13 + ratio * 25);
+              const isSelected = activeKeyword === item.text;
 
-              let colorClass = 'text-slate-300 hover:text-white';
-              if (item.sentiment === 'positive') {
-                colorClass = 'text-emerald-400 hover:text-emerald-300';
-              } else if (item.sentiment === 'negative') {
-                colorClass = 'text-rose-400 hover:text-rose-300';
-              }
+              const colorClass =
+                item.sentiment === 'positive'
+                  ? 'text-[#15803D]'
+                  : item.sentiment === 'negative'
+                  ? 'text-[#BE123C]'
+                  : 'text-[#334640]';
 
               return (
                 <button
                   key={item.text}
                   type="button"
-                  onClick={() => onSelectWord(isSelected ? '' : item.text)}
-                  style={{ fontSize: `${fontSize}px`, lineHeight: 1.2 }}
-                  className={`font-semibold cursor-pointer transition-all duration-150 transform hover:scale-110 select-none px-1.5 py-0.5 rounded ${colorClass} ${
-                    isSelected ? 'ring-2 ring-teal-400 bg-teal-500/20' : ''
+                  onClick={() => onSelectKeyword(isSelected ? '' : item.text)}
+                  style={{ fontSize: `${fontSize}px`, lineHeight: 1.15 }}
+                  title={`${item.text} — ${item.count} mentions · avg review score ${item.avgReviewCompound}`}
+                  className={`font-display font-medium px-1.5 py-0.5 rounded transition-transform duration-150 hover:scale-105 cursor-pointer ${colorClass} ${
+                    isSelected ? 'bg-[#EBF3F0] ring-1 ring-[#1E5B4C]' : 'hover:bg-[#F6F7F5]'
                   }`}
-                  title={`"${item.text}": mentioned ${item.count} times. Sentiment: ${item.sentiment} (${item.sentimentScore.toFixed(2)})`}
                 >
                   {item.text}
-                  <span className="text-[10px] opacity-40 ml-0.5 font-mono align-top">
+                  <span className="font-sans text-[10px] font-mono text-[#64726D] ml-0.5 align-top">
                     {item.count}
                   </span>
                 </button>
@@ -185,75 +158,60 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
           )}
         </div>
 
-        {/* Top Frequency Sidebar */}
-        <div className="lg:col-span-4 bg-slate-950 border border-slate-800/80 rounded-xl p-4 flex flex-col">
-          <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
-            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Hash className="w-3.5 h-3.5 text-teal-400" />
-              Top Mentioned Terms
-            </span>
-            <span className="text-[11px] text-slate-400">
-              Showing {Math.min(filteredWords.length, 12)} of {filteredWords.length}
-            </span>
-          </div>
+        {/* Full-view ranking sidebar separated by hairline divider */}
+        {!compact && (
+          <div className="lg:col-span-4 lg:border-l lg:border-[#E2E6E3] lg:pl-6">
+            <div className="flex items-baseline justify-between pb-3 border-b border-[#E2E6E3]">
+              <h3 className="text-sm font-semibold text-[#14231F]">Top terms</h3>
+              <span className="text-xs font-mono text-[#64726D]">
+                {Math.min(filteredWords.length, 15)} of {filteredWords.length}
+              </span>
+            </div>
 
-          <div className="space-y-2 overflow-y-auto max-h-[300px] pr-1">
-            {filteredWords.slice(0, 15).map((item, idx) => {
-              const widthPct = Math.round((item.count / maxCount) * 100);
-              const isSelected = activeWordFilter === item.text;
+            <div className="divide-y divide-[#ECEFED] max-h-[380px] overflow-y-auto">
+              {filteredWords.slice(0, 15).map((item, idx) => {
+                const widthPct = Math.round((item.count / maxCount) * 100);
+                const isSelected = activeKeyword === item.text;
+                const barColor =
+                  item.sentiment === 'positive'
+                    ? '#15803D'
+                    : item.sentiment === 'negative'
+                    ? '#BE123C'
+                    : '#2B5964';
 
-              return (
-                <button
-                  key={item.text}
-                  type="button"
-                  onClick={() => onSelectWord(isSelected ? '' : item.text)}
-                  className={`w-full text-left p-2 rounded-lg transition-colors group ${
-                    isSelected
-                      ? 'bg-teal-500/20 border border-teal-500/40'
-                      : 'bg-slate-900/60 border border-slate-800 hover:bg-slate-850'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="flex items-center gap-2">
-                      <span className="w-4 text-[10px] text-slate-500 font-mono">
-                        #{idx + 1}
-                      </span>
-                      <strong className="text-slate-200 group-hover:text-teal-300 font-medium">
+                return (
+                  <button
+                    key={item.text}
+                    type="button"
+                    onClick={() => onSelectKeyword(isSelected ? '' : item.text)}
+                    className={`w-full py-2.5 px-1 text-left transition-colors cursor-pointer ${
+                      isSelected ? 'bg-[#EBF3F0]' : 'hover:bg-[#F6F7F5]'
+                    }`}
+                  >
+                    <div className="flex items-baseline justify-between text-xs mb-1">
+                      <span className="text-[#14231F] font-medium">
+                        <span className="font-mono text-[#64726D] mr-2 tabular-nums">
+                          {idx + 1}
+                        </span>
                         {item.text}
-                      </strong>
-                    </span>
-                    <span className="text-slate-400 font-mono text-[11px]">
-                      {item.count} times
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                    <div
-                      style={{ width: `${widthPct}%` }}
-                      className={`h-full rounded-full ${
-                        item.sentiment === 'positive'
-                          ? 'bg-emerald-500'
-                          : item.sentiment === 'negative'
-                          ? 'bg-rose-500'
-                          : 'bg-teal-500'
-                      }`}
-                    />
-                  </div>
-                </button>
-              );
-            })}
+                      </span>
+                      <span className="font-mono text-[#475550] tabular-nums">
+                        {item.count}
+                      </span>
+                    </div>
+                    <div className="h-1 w-full bg-[#ECEFED] rounded-full overflow-hidden">
+                      <div
+                        style={{ width: `${widthPct}%`, backgroundColor: barColor }}
+                        className="h-full rounded-full"
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-
-          <div className="mt-4 pt-3 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" /> Pos
-              <span className="w-2 h-2 rounded-full bg-amber-400 ml-1" /> Neu
-              <span className="w-2 h-2 rounded-full bg-rose-400 ml-1" /> Neg
-            </span>
-            <span>Click any term to inspect reviews</span>
-          </div>
-        </div>
+        )}
       </div>
-    </div>
+    </section>
   );
 };

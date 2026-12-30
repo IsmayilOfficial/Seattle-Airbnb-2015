@@ -1,6 +1,6 @@
-import { ReviewRecord } from "../types";
+import { ReviewRecord, TopicKey } from "../types";
 
-export const BUNDLED_REVIEWS: ReviewRecord[] = [
+export const BUNDLED_REVIEWS: Array<Omit<ReviewRecord, 'topics'> & { topics?: TopicKey[] }> = [
   {
     "id": 1,
     "listingId": "v8ScRl7rWQQ",

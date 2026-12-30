@@ -1,36 +1,60 @@
 import vader, { PolarityScores } from 'vader-sentiment';
-import { SentimentCategory } from '../types';
+import { SentimentCategory, SentimentThresholds } from '../types';
 
-export const POSITIVE_THRESHOLD = 0.4;
-export const NEGATIVE_THRESHOLD = -0.4;
+export const DEFAULT_THRESHOLDS: SentimentThresholds = {
+  positive: 0.4,
+  negative: -0.4,
+};
+
+export const THRESHOLD_PRESETS: Array<{
+  id: string;
+  label: string;
+  description: string;
+  thresholds: SentimentThresholds;
+}> = [
+  {
+    id: 'strict',
+    label: 'Strict (±0.40)',
+    description: 'High-confidence positive and negative classification',
+    thresholds: { positive: 0.4, negative: -0.4 },
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced (±0.20)',
+    description: 'Moderate sensitivity capturing mild praise and friction',
+    thresholds: { positive: 0.2, negative: -0.2 },
+  },
+  {
+    id: 'standard',
+    label: 'Standard (±0.05)',
+    description: 'Conventional VADER polarity cutoff',
+    thresholds: { positive: 0.05, negative: -0.05 },
+  },
+];
 
 export interface DetailedSentimentAnalysis extends PolarityScores {
   sentiment: SentimentCategory;
   sentimentLabel: string;
-  sentimentColor: string;
   intensityPct: number;
 }
 
-/**
- * Categorizes a compound polarity score according to the Project's NLP rules:
- * - compound > 0.4: Positive
- * - compound < -0.4: Negative
- * - -0.4 <= compound <= 0.4: Neutral
- */
-export function getSentimentCategory(compound: number): SentimentCategory {
-  if (compound > POSITIVE_THRESHOLD) {
+export function getSentimentCategory(
+  compound: number,
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): SentimentCategory {
+  if (compound > thresholds.positive) {
     return 'positive';
   }
-  if (compound < NEGATIVE_THRESHOLD) {
+  if (compound < thresholds.negative) {
     return 'negative';
   }
   return 'neutral';
 }
 
-/**
- * Analyzes text using VADER (Valence Aware Dictionary and sEntiment Reasoner)
- */
-export function analyzeSentiment(text: string): DetailedSentimentAnalysis {
+export function analyzeSentiment(
+  text: string,
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): DetailedSentimentAnalysis {
   if (!text || !text.trim()) {
     return {
       neg: 0,
@@ -39,52 +63,31 @@ export function analyzeSentiment(text: string): DetailedSentimentAnalysis {
       compound: 0,
       sentiment: 'neutral',
       sentimentLabel: 'Neutral',
-      sentimentColor: 'text-amber-400',
       intensityPct: 0,
     };
   }
 
   const scores = vader.SentimentIntensityAnalyzer.polarity_scores(text);
-  const sentiment = getSentimentCategory(scores.compound);
+  const sentiment = getSentimentCategory(scores.compound, thresholds);
 
-  let sentimentLabel = 'Neutral';
-  let sentimentColor = 'text-amber-400';
-  if (sentiment === 'positive') {
-    sentimentLabel = 'Positive';
-    sentimentColor = 'text-emerald-400';
-  } else if (sentiment === 'negative') {
-    sentimentLabel = 'Negative';
-    sentimentColor = 'text-rose-400';
-  }
-
-  const intensityPct = Math.round(Math.abs(scores.compound) * 100);
+  const sentimentLabel =
+    sentiment === 'positive'
+      ? 'Positive'
+      : sentiment === 'negative'
+      ? 'Negative'
+      : 'Neutral';
 
   return {
     ...scores,
     sentiment,
     sentimentLabel,
-    sentimentColor,
-    intensityPct,
+    intensityPct: Math.round(Math.abs(scores.compound) * 100),
   };
 }
 
-/**
- * Quick analysis for an array of items with { id, listingId, comment }
- */
-export function processReviews(
-  items: Array<{ id: number | string; listingId: string; comment: string }>
-) {
-  return items.map((item) => {
-    const analysis = analyzeSentiment(item.comment);
-    return {
-      id: item.id,
-      listingId: item.listingId,
-      comment: item.comment,
-      positive: analysis.pos,
-      neutral: analysis.neu,
-      negative: analysis.neg,
-      compound: analysis.compound,
-      sentiment: analysis.sentiment,
-    };
-  });
+export function scoreRawText(text: string): PolarityScores {
+  if (!text || !text.trim()) {
+    return { neg: 0, neu: 1, pos: 0, compound: 0 };
+  }
+  return vader.SentimentIntensityAnalyzer.polarity_scores(text);
 }

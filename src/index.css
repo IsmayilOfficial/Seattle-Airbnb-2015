@@ -1,30 +1,107 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: "Fraunces", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-mist: #F6F7F5;
+  --color-surface: #FFFFFF;
+  --color-hairline: #E2E6E3;
+  --color-hairline-strong: #CBD3CE;
+  --color-ink: #14231F;
+  --color-ink-secondary: #475550;
+  --color-ink-muted: #64726D;
+  --color-pine: #1E5B4C;
+  --color-pine-dark: #16463A;
+  --color-pine-soft: #EBF3F0;
+  --color-sound: #2B5964;
+  --color-pos: #15803D;
+  --color-pos-soft: #ECFDF3;
+  --color-neu: #B45309;
+  --color-neu-soft: #FFFBEB;
+  --color-neg: #BE123C;
+  --color-neg-soft: #FFF1F2;
+}
+
 @layer base {
-  :root {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  html {
+    background-color: #F6F7F5;
+    color: #14231F;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
 
-  code, pre, kbd {
-    font-family: 'JetBrains Mono', monospace;
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button, a, select, input, textarea {
+    outline-color: #1E5B4C;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #1E5B4C;
+    outline-offset: 2px;
   }
 }
 
-/* Custom scrollbars */
+/* Range slider styling for VADER threshold controls */
+input[type="range"].threshold-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #DCE2DE;
+}
+
+input[type="range"].threshold-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #1E5B4C;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(20, 35, 31, 0.25);
+  cursor: pointer;
+}
+
+input[type="range"].threshold-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #1E5B4C;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(20, 35, 31, 0.25);
+  cursor: pointer;
+}
+
+/* Quiet custom scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: #F0F2F0;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.6);
+  background: #C5CEC9;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.9);
+  background: #9FAEA7;
 }
