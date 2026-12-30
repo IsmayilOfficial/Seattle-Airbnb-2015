@@ -19,6 +19,15 @@ const SHORTCUT_GROUPS: Array<{
       { keys: ['3'], description: 'Switch to Compare view' },
       { keys: ['4'], description: 'Switch to Keywords & phrases' },
       { keys: ['5'], description: 'Switch to Review Explorer' },
+      { keys: ['6'], description: 'Switch to Triage Action Queue' },
+    ],
+  },
+  {
+    heading: 'Review triage (Reviews tab)',
+    items: [
+      { keys: ['J'], description: 'Move focus highlight to next review on page' },
+      { keys: ['K'], description: 'Move focus highlight to previous review on page' },
+      { keys: ['X'], description: 'Toggle star on the focused review' },
     ],
   },
   {
@@ -26,9 +35,10 @@ const SHORTCUT_GROUPS: Array<{
     items: [
       { keys: ['S'], description: 'Open live review scorer drawer' },
       { keys: ['R'], description: 'Open printable summary report' },
+      { keys: ['B'], description: 'Open full-screen presentation briefing deck' },
       { keys: ['I'], description: 'Open CSV dataset importer' },
       { keys: ['?'], description: 'Toggle this keyboard shortcuts guide' },
-      { keys: ['Esc'], description: 'Close the active modal, drawer, or palette' },
+      { keys: ['Esc'], description: 'Close the active modal, drawer, or deck' },
     ],
   },
 ];

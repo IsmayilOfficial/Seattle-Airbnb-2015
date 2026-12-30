@@ -5,6 +5,7 @@ interface HeaderProps {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
   onOpenImporter: () => void;
+  followUpCount?: number;
 }
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
@@ -13,12 +14,14 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string }> = [
   { key: 'compare', label: 'Compare' },
   { key: 'keywords', label: 'Keywords' },
   { key: 'reviews', label: 'Reviews' },
+  { key: 'triage', label: 'Triage' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
   onOpenImporter,
+  followUpCount = 0,
 }) => {
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E2E6E3] no-print">
@@ -35,22 +38,31 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Zone 2: Concise single-line navigation links */}
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-7 h-full"
+          className="hidden md:flex items-center gap-6 h-full"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.key;
+            const showBadge = item.key === 'triage' && followUpCount > 0;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => onSelectTab(item.key)}
-                className={`relative h-full flex items-center text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`relative h-full flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'text-[#1E5B4C] font-semibold'
                     : 'text-[#475550] hover:text-[#14231F]'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {showBadge && (
+                  <span
+                    className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] tabular-nums leading-none"
+                    title={`${followUpCount} open Follow-up review${followUpCount === 1 ? '' : 's'}`}
+                  >
+                    {followUpCount}
+                  </span>
+                )}
                 {isActive && (
                   <span
                     aria-hidden="true"
@@ -81,18 +93,24 @@ export const Header: React.FC<HeaderProps> = ({
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.key;
+          const showBadge = item.key === 'triage' && followUpCount > 0;
           return (
             <button
               key={item.key}
               type="button"
               onClick={() => onSelectTab(item.key)}
-              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+              className={`px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors inline-flex items-center gap-1 ${
                 isActive
                   ? 'border-[#1E5B4C] text-[#1E5B4C] font-semibold'
                   : 'border-transparent text-[#475550]'
               }`}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {showBadge && (
+                <span className="font-mono text-[10px] font-semibold px-1 rounded bg-[#FFFBEB] text-[#B45309] leading-tight">
+                  {followUpCount}
+                </span>
+              )}
             </button>
           );
         })}

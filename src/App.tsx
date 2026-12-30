@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   ActiveFilters,
+  AnalysisSnapshot,
   CustomLexiconMap,
+  CustomReplyTemplate,
   DensityMode,
   DataHealthIssue,
   DriverLiftItem,
@@ -37,6 +39,7 @@ import {
   computeListingMetrics,
   computeMonthlyTrends,
   computeNeighborhoodMetrics,
+  computeNeighborhoodSparklines,
   computePeriodComparison,
   computePhraseContrast,
   computeRatingDistribution,
@@ -56,6 +59,7 @@ import {
   buildWorkspaceBackup,
   clearAllLocalData,
   DEFAULT_OVERVIEW_SECTIONS,
+  DEFAULT_REPLY_TEMPLATES,
   DEFAULT_REVIEW_TAGS,
   loadAddedReviewsByDataset,
   loadAnnotationsByDataset,
@@ -67,6 +71,8 @@ import {
   loadDensity,
   loadFieldOverridesByDataset,
   loadOverviewSections,
+  loadReplyTemplates,
+  loadSnapshots,
   loadSuppressedDuplicatesByDataset,
   loadThresholds,
   loadTopicDefinitions,
@@ -80,11 +86,18 @@ import {
   saveDensity,
   saveFieldOverridesByDataset,
   saveOverviewSections,
+  saveReplyTemplates,
+  saveSnapshots,
   saveSuppressedDuplicatesByDataset,
   saveThresholds,
   saveTopicDefinitions,
 } from './services/storage';
-import { DEFAULT_THRESHOLDS, setActiveCustomLexicon } from './services/vaderSentiment';
+import {
+  DEFAULT_THRESHOLDS,
+  getSentimentCategory,
+  scoreRawText,
+  setActiveCustomLexicon,
+} from './services/vaderSentiment';
 import { Header } from './components/Header';
 import { WorkspaceBar } from './components/WorkspaceBar';
 import { OverviewMetrics } from './components/OverviewMetrics';
@@ -120,8 +133,13 @@ import { TopicCoOccurrenceMatrixView } from './components/TopicCoOccurrenceMatri
 import { PhraseContrastChart } from './components/PhraseContrastChart';
 import { LexiconModal } from './components/LexiconModal';
 import { StickyFilterBar } from './components/StickyFilterBar';
+import { ActionQueue } from './components/ActionQueue';
+import { SnapshotsModal } from './components/SnapshotsModal';
+import { BriefingDeckModal } from './components/BriefingDeckModal';
+import { ReplyTemplatesModal } from './components/ReplyTemplatesModal';
+import { NeighborhoodSparklines } from './components/NeighborhoodSparklines';
 
-const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews'];
+const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews', 'triage'];
 
 const EMPTY_FILTERS: ActiveFilters = {
   sentiment: 'all',
@@ -227,6 +245,10 @@ export function App() {
   const [suppressedDuplicatesByDataset, setSuppressedDuplicatesByDataset] = useState<
     Record<string, string[]>
   >(() => loadSuppressedDuplicatesByDataset());
+  const [snapshots, setSnapshots] = useState<AnalysisSnapshot[]>(() => loadSnapshots());
+  const [customReplyTemplates, setCustomReplyTemplates] = useState<CustomReplyTemplate[]>(() =>
+    loadReplyTemplates()
+  );
 
   // Cross-filtering state
   const [filters, setFilters] = useState<ActiveFilters>(initialUrl.filters);
@@ -249,6 +271,9 @@ export function App() {
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isOverviewConfigOpen, setIsOverviewConfigOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isSnapshotsOpen, setIsSnapshotsOpen] = useState(false);
+  const [isBriefingOpen, setIsBriefingOpen] = useState(false);
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [scorecardListingId, setScorecardListingId] = useState<string | null>(null);
 
   // Persist updates to localStorage
@@ -306,6 +331,14 @@ export function App() {
     saveSuppressedDuplicatesByDataset(suppressedDuplicatesByDataset);
   }, [suppressedDuplicatesByDataset]);
 
+  useEffect(() => {
+    saveSnapshots(snapshots);
+  }, [snapshots]);
+
+  useEffect(() => {
+    saveReplyTemplates(customReplyTemplates);
+  }, [customReplyTemplates]);
+
   // Sync URL query params gently with active view & filters
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -354,6 +387,9 @@ export function App() {
         setIsBackupOpen(false);
         setIsOverviewConfigOpen(false);
         setIsShortcutsOpen(false);
+        setIsSnapshotsOpen(false);
+        setIsBriefingOpen(false);
+        setIsTemplatesOpen(false);
         setScorecardListingId(null);
         return;
       }
@@ -385,6 +421,13 @@ export function App() {
           break;
         case '5':
           setActiveTab('reviews');
+          break;
+        case '6':
+          setActiveTab('triage');
+          break;
+        case 'b':
+        case 'B':
+          setIsBriefingOpen((prev) => !prev);
           break;
         case 's':
         case 'S':
@@ -740,6 +783,53 @@ export function App() {
     filteredMismatches.length,
   ]);
 
+  const neighborhoodSparklines = useMemo(
+    () => computeNeighborhoodSparklines(filteredReviews, listingMetaMap, thresholds),
+    [filteredReviews, listingMetaMap, thresholds]
+  );
+
+  const { openFollowUpCount, starredReviewCount } = useMemo(() => {
+    let followUps = 0;
+    let starred = 0;
+    for (const r of datasetReviews) {
+      const ann = activeAnnotations[String(r.id)];
+      if (!ann) continue;
+      if (ann.starred) starred += 1;
+      const tags = ann.tags ?? [];
+      if (tags.includes('Follow-up') && !tags.includes('Resolved')) followUps += 1;
+    }
+    return { openFollowUpCount: followUps, starredReviewCount: starred };
+  }, [datasetReviews, activeAnnotations]);
+
+  const lexiconImpact = useMemo(() => {
+    if (!hasLexiconOverrides || datasetReviews.length === 0) {
+      return {
+        flippedCount: 0,
+        affectedCount: 0,
+        avgDelta: 0,
+        totalReviews: datasetReviews.length,
+      };
+    }
+    let flippedCount = 0;
+    let affectedCount = 0;
+    let deltaSum = 0;
+    for (const r of datasetReviews) {
+      const baseScores = scoreRawText(r.comment, {});
+      const baseCat = getSentimentCategory(baseScores.compound, thresholds);
+      const currCat = getSentimentCategory(r.compound, thresholds);
+      const delta = r.compound - baseScores.compound;
+      if (Math.abs(delta) > 0.001) affectedCount += 1;
+      if (baseCat !== currCat) flippedCount += 1;
+      deltaSum += delta;
+    }
+    return {
+      flippedCount,
+      affectedCount,
+      avgDelta: Number((deltaSum / datasetReviews.length).toFixed(4)),
+      totalReviews: datasetReviews.length,
+    };
+  }, [hasLexiconOverrides, datasetReviews, thresholds]);
+
   const activeScorecard = useMemo(() => {
     if (!scorecardListingId) return null;
     const listing = allListings.find((l) => l.listingId === scorecardListingId);
@@ -950,6 +1040,8 @@ export function App() {
     setCustomLexicon({});
     setCustomTags(DEFAULT_REVIEW_TAGS);
     setSuppressedDuplicatesByDataset({});
+    setSnapshots([]);
+    setCustomReplyTemplates(DEFAULT_REPLY_TEMPLATES);
     setActiveDatasetId('seattle_airbnb');
     setFilters(EMPTY_FILTERS);
   }, []);
@@ -970,6 +1062,8 @@ export function App() {
         customLexicon,
         customTags,
         suppressedDuplicatesByDataset,
+        snapshots,
+        customReplyTemplates,
       }),
     [
       thresholds,
@@ -985,6 +1079,8 @@ export function App() {
       customLexicon,
       customTags,
       suppressedDuplicatesByDataset,
+      snapshots,
+      customReplyTemplates,
     ]
   );
 
@@ -1008,7 +1104,38 @@ export function App() {
     if (payload.suppressedDuplicatesByDataset) {
       setSuppressedDuplicatesByDataset(payload.suppressedDuplicatesByDataset);
     }
+    if (payload.snapshots) setSnapshots(payload.snapshots);
+    if (payload.customReplyTemplates) setCustomReplyTemplates(payload.customReplyTemplates);
     setFilters(EMPTY_FILTERS);
+  }, []);
+
+  const handleCaptureSnapshot = useCallback(
+    (name: string) => {
+      const sortedHoods = [...allNeighborhoods].sort((a, b) => b.avgCompound - a.avgCompound);
+      const snap: AnalysisSnapshot = {
+        id: `snap-${Date.now()}`,
+        name,
+        createdAt: new Date().toISOString(),
+        datasetLabel,
+        totalReviews: overview.total,
+        avgCompound: overview.avgCompound,
+        avgRating: overview.avgRating,
+        positivePct: overview.positivePct,
+        neutralPct: overview.neutralPct,
+        negativePct: overview.negativePct,
+        mismatchCount: filteredMismatches.length,
+        thresholds: { ...thresholds },
+        lexiconCount: Object.keys(customLexicon).length,
+        topNeighborhood: sortedHoods[0]?.neighborhood ?? '',
+        weakestNeighborhood: sortedHoods[sortedHoods.length - 1]?.neighborhood ?? '',
+      };
+      setSnapshots((prev) => [snap, ...prev]);
+    },
+    [allNeighborhoods, datasetLabel, overview, filteredMismatches.length, thresholds, customLexicon]
+  );
+
+  const handleDeleteSnapshot = useCallback((id: string) => {
+    setSnapshots((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
   const handleUpdateAnnotation = useCallback(
@@ -1190,6 +1317,7 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenImporter={() => setIsImporterOpen(true)}
+        followUpCount={openFollowUpCount}
       />
 
       <StickyFilterBar
@@ -1223,6 +1351,9 @@ export function App() {
           onOpenCustomizeOverview={() => setIsOverviewConfigOpen(true)}
           onOpenLexicon={() => setIsLexiconOpen(true)}
           lexiconOverrideCount={Object.keys(customLexicon).length}
+          onOpenSnapshots={() => setIsSnapshotsOpen(true)}
+          snapshotsCount={snapshots.length}
+          onOpenBriefing={() => setIsBriefingOpen(true)}
           onShareView={handleShareView}
           shareCopied={shareCopied}
           density={density}
@@ -1331,6 +1462,16 @@ export function App() {
                 thresholds={thresholds}
                 activeMonth={filters.month}
                 onSelectMonth={(month) => handleUpdateFilters({ month })}
+              />
+            )}
+
+            {overviewSections.sparklines && neighborhoodSparklines.length > 0 && (
+              <NeighborhoodSparklines
+                items={neighborhoodSparklines}
+                activeNeighborhood={filters.neighborhood}
+                onSelectNeighborhood={(neighborhood) =>
+                  handleUpdateFilters({ neighborhood })
+                }
               />
             )}
 
@@ -1564,9 +1705,28 @@ export function App() {
             onBulkDeleteLocalReviews={handleBulkDeleteLocalReviews}
             annotations={activeAnnotations}
             customTags={customTags}
+            customTemplates={customReplyTemplates}
+            onOpenTemplates={() => setIsTemplatesOpen(true)}
             onUpdateAnnotation={handleUpdateAnnotation}
             onAddCustomTag={handleAddCustomTag}
             onUpdateFieldOverride={handleUpdateFieldOverride}
+          />
+        )}
+
+        {activeTab === 'triage' && (
+          <ActionQueue
+            reviews={datasetReviews}
+            mismatches={allMismatches}
+            annotations={activeAnnotations}
+            listingTitleMap={listingTitleMap}
+            topicDefinitions={topicDefinitions}
+            customTemplates={customReplyTemplates}
+            onUpdateAnnotation={handleUpdateAnnotation}
+            onOpenTemplates={() => setIsTemplatesOpen(true)}
+            onJumpToReviews={(listingId) => {
+              if (listingId) setFilters({ ...EMPTY_FILTERS, listingId });
+              setActiveTab('reviews');
+            }}
           />
         )}
       </main>
@@ -1665,6 +1825,9 @@ export function App() {
         onOpenBackup={() => setIsBackupOpen(true)}
         onOpenTopics={() => setIsTopicModalOpen(true)}
         onOpenLexicon={() => setIsLexiconOpen(true)}
+        onOpenSnapshots={() => setIsSnapshotsOpen(true)}
+        onOpenBriefing={() => setIsBriefingOpen(true)}
+        onOpenTemplates={() => setIsTemplatesOpen(true)}
         onOpenCustomizeOverview={() => setIsOverviewConfigOpen(true)}
         onShareView={handleShareView}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
@@ -1689,6 +1852,41 @@ export function App() {
         onClose={() => setIsLexiconOpen(false)}
         lexicon={customLexicon}
         onChangeLexicon={setCustomLexicon}
+        impactSummary={lexiconImpact}
+      />
+
+      <SnapshotsModal
+        isOpen={isSnapshotsOpen}
+        onClose={() => setIsSnapshotsOpen(false)}
+        snapshots={snapshots}
+        currentDatasetLabel={datasetLabel}
+        currentTotal={overview.total}
+        currentAvgCompound={overview.avgCompound}
+        onCaptureSnapshot={handleCaptureSnapshot}
+        onDeleteSnapshot={handleDeleteSnapshot}
+      />
+
+      <BriefingDeckModal
+        isOpen={isBriefingOpen}
+        onClose={() => setIsBriefingOpen(false)}
+        datasetLabel={datasetLabel}
+        takeaway={executiveTakeaway}
+        overview={overview}
+        thresholds={thresholds}
+        neighborhoods={allNeighborhoods}
+        driverLift={driverLift}
+        summaryStats={summaryStats}
+        mismatchCount={filteredMismatches.length}
+        openFollowUpCount={openFollowUpCount}
+        starredCount={starredReviewCount}
+        onOpenTriage={() => setActiveTab('triage')}
+      />
+
+      <ReplyTemplatesModal
+        isOpen={isTemplatesOpen}
+        onClose={() => setIsTemplatesOpen(false)}
+        templates={customReplyTemplates}
+        onChangeTemplates={setCustomReplyTemplates}
       />
 
       <OverviewConfigModal

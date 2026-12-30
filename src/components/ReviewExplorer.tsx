@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveFilters,
+  CustomReplyTemplate,
   DensityMode,
   ReviewAnnotation,
   ReviewFieldOverride,
@@ -29,7 +30,11 @@ import {
   TopicKey,
 } from '../types';
 import { buildHighlightTokens } from '../services/textAnalytics';
-import { generateHostReplyDraft, ReplyTone } from '../services/replyTemplates';
+import {
+  generateHostReplyDraft,
+  renderCustomReplyTemplate,
+  ReplyTone,
+} from '../services/replyTemplates';
 
 interface ReviewExplorerProps {
   reviews: ReviewRecord[];
@@ -50,6 +55,8 @@ interface ReviewExplorerProps {
   onBulkDeleteLocalReviews: (ids: Array<string | number>) => void;
   annotations: Record<string, ReviewAnnotation>;
   customTags: string[];
+  customTemplates?: CustomReplyTemplate[];
+  onOpenTemplates?: () => void;
   onUpdateAnnotation: (reviewId: string | number, patch: Partial<ReviewAnnotation>) => void;
   onAddCustomTag: (tag: string) => void;
   onUpdateFieldOverride: (reviewId: string | number, patch: ReviewFieldOverride) => void;
@@ -71,6 +78,8 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   onBulkDeleteLocalReviews,
   annotations,
   customTags,
+  customTemplates = [],
+  onOpenTemplates,
   onUpdateAnnotation,
   onAddCustomTag,
   onUpdateFieldOverride,
@@ -79,6 +88,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [highlightTokens, setHighlightTokens] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
 
   // Inline edit state for locally saved reviews
   const [editingId, setEditingId] = useState<string | number | null>(null);
@@ -146,6 +156,55 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginated = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  // Reset keyboard focus index when page changes
+  useEffect(() => {
+    setFocusedIndex(-1);
+  }, [safePage, sortBy, filters.search, filters.sentiment, filters.listingId, filters.topic]);
+
+  // J / K / X keyboard triage shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (paginated.length === 0) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'j') {
+        e.preventDefault();
+        setFocusedIndex((prev) => {
+          const next = prev < 0 ? 0 : Math.min(paginated.length - 1, prev + 1);
+          const el = document.querySelector(`[data-review-idx="${next}"]`);
+          el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          return next;
+        });
+      } else if (key === 'k') {
+        e.preventDefault();
+        setFocusedIndex((prev) => {
+          const next = prev <= 0 ? 0 : prev - 1;
+          const el = document.querySelector(`[data-review-idx="${next}"]`);
+          el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          return next;
+        });
+      } else if (key === 'x' && focusedIndex >= 0 && paginated[focusedIndex]) {
+        e.preventDefault();
+        const rev = paginated[focusedIndex];
+        const currentStarred = Boolean(annotations[String(rev.id)]?.starred);
+        onUpdateAnnotation(rev.id, { starred: !currentStarred });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [paginated, focusedIndex, annotations, onUpdateAnnotation]);
 
   const topicLabelMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -491,7 +550,8 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             </button>
           </div>
         ) : (
-          paginated.map((review) => {
+          paginated.map((review, idx) => {
+            const isFocused = idx === focusedIndex;
             const annKey = String(review.id);
             const ann = annotations[annKey] ?? {};
             const isStarred = Boolean(ann.starred);
@@ -545,8 +605,14 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
             return (
               <article
                 key={review.id}
+                data-review-idx={idx}
+                onClick={() => setFocusedIndex(idx)}
                 className={`${rowPadding} transition-colors flex gap-3 ${
-                  isChecked ? 'bg-[#EBF3F0]/50' : 'hover:bg-[#FAFBFA]'
+                  isFocused
+                    ? 'bg-[#F4F8F6] ring-2 ring-inset ring-[#1E5B4C]/45'
+                    : isChecked
+                    ? 'bg-[#EBF3F0]/50'
+                    : 'hover:bg-[#FAFBFA]'
                 }`}
               >
                 <div className="pt-0.5 flex flex-col items-center gap-2 shrink-0">
@@ -973,21 +1039,58 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                         <span className="font-semibold text-[#14231F]">
                           Host reply template (editable)
                         </span>
-                        <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-white border border-[#DCE4E1]">
-                          {(['warm', 'concise', 'recovery'] as ReplyTone[]).map((tone) => (
-                            <button
-                              key={tone}
-                              type="button"
-                              onClick={() => openReplyDraft(tone)}
-                              className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize cursor-pointer ${
-                                replyTone === tone
-                                  ? 'bg-[#1E5B4C] text-white'
-                                  : 'text-[#475550] hover:text-[#14231F]'
-                              }`}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-white border border-[#DCE4E1]">
+                            {(['warm', 'concise', 'recovery'] as ReplyTone[]).map((tone) => (
+                              <button
+                                key={tone}
+                                type="button"
+                                onClick={() => openReplyDraft(tone)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize cursor-pointer ${
+                                  replyTone === tone
+                                    ? 'bg-[#1E5B4C] text-white'
+                                    : 'text-[#475550] hover:text-[#14231F]'
+                                }`}
+                              >
+                                {tone}
+                              </button>
+                            ))}
+                          </div>
+                          {customTemplates.length > 0 && (
+                            <select
+                              aria-label="Apply custom reply template"
+                              defaultValue=""
+                              onChange={(e) => {
+                                const tpl = customTemplates.find((t) => t.id === e.target.value);
+                                if (tpl) {
+                                  setReplyDraft(
+                                    renderCustomReplyTemplate(
+                                      tpl.body,
+                                      review,
+                                      listingTitleMap[review.listingId] ?? review.listingId
+                                    )
+                                  );
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-white border border-[#DCE4E1] text-[11px] text-[#14231F] cursor-pointer"
                             >
-                              {tone}
+                              <option value="">Custom template…</option>
+                              {customTemplates.map((tpl) => (
+                                <option key={tpl.id} value={tpl.id}>
+                                  {tpl.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {onOpenTemplates && (
+                            <button
+                              type="button"
+                              onClick={onOpenTemplates}
+                              className="text-[11px] font-medium text-[#1E5B4C] hover:underline cursor-pointer"
+                            >
+                              Manage
                             </button>
-                          ))}
+                          )}
                         </div>
                       </div>
                       <textarea

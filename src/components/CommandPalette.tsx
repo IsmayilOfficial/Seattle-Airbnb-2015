@@ -35,6 +35,9 @@ interface CommandPaletteProps {
   onOpenBackup: () => void;
   onOpenTopics: () => void;
   onOpenLexicon: () => void;
+  onOpenSnapshots: () => void;
+  onOpenBriefing: () => void;
+  onOpenTemplates: () => void;
   onOpenCustomizeOverview: () => void;
   onShareView: () => void;
   onOpenShortcuts: () => void;
@@ -58,6 +61,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenBackup,
   onOpenTopics,
   onOpenLexicon,
+  onOpenSnapshots,
+  onOpenBriefing,
+  onOpenTemplates,
   onOpenCustomizeOverview,
   onShareView,
   onOpenShortcuts,
@@ -82,8 +88,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'act-report', group: 'Actions', label: 'Open printable summary report', subtitle: 'PDF & inline charts', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenReport },
       { id: 'act-topics', group: 'Actions', label: 'Customize topics & keywords', subtitle: 'Add or edit topic lists', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenTopics },
       { id: 'act-lexicon', group: 'Actions', label: 'Custom VADER lexicon overrides', subtitle: 'Tune hospitality word scores', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenLexicon },
+      { id: 'act-snapshots', group: 'Actions', label: 'Analysis snapshots & diff', subtitle: 'Save and compare metric states', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenSnapshots },
+      { id: 'act-briefing', group: 'Actions', label: 'Presentation briefing deck', subtitle: 'Full-screen 5-slide mode (B)', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenBriefing },
+      { id: 'act-templates', group: 'Actions', label: 'Host reply template library', subtitle: 'Manage reusable reply drafts', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenTemplates },
       { id: 'act-backup', group: 'Actions', label: 'Backup or restore workspace (JSON)', subtitle: 'Export/import local data', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenBackup },
-      { id: 'act-layout', group: 'Actions', label: 'Customize overview layout', subtitle: 'Show or hide dashboard sections', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenCustomizeOverview },
+      { id: 'act-layout', group: 'Actions', label: 'Customize overview layout', subtitle: 'Presets & section visibility', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenCustomizeOverview },
       { id: 'act-share', group: 'Actions', label: 'Copy shareable view link', subtitle: 'URL synced with active filters & tab', icon: <Zap className="w-3.5 h-3.5" />, action: onShareView },
       { id: 'act-keys', group: 'Actions', label: 'Keyboard shortcuts guide', subtitle: 'Press ? anytime', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenShortcuts },
 
@@ -93,6 +102,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'tab-compare', group: 'Views', label: 'Multi-item comparison', icon: <ArrowRight className="w-3.5 h-3.5" />, action: () => onSelectTab('compare') },
       { id: 'tab-keywords', group: 'Views', label: 'Keywords & two-word phrases', icon: <ArrowRight className="w-3.5 h-3.5" />, action: () => onSelectTab('keywords') },
       { id: 'tab-reviews', group: 'Views', label: 'Review explorer & bulk tools', icon: <ArrowRight className="w-3.5 h-3.5" />, action: () => onSelectTab('reviews') },
+      { id: 'tab-triage', group: 'Views', label: 'Triage action queue', subtitle: 'Follow-up, starred & mismatches', icon: <ArrowRight className="w-3.5 h-3.5" />, action: () => onSelectTab('triage') },
 
       // Bookmarks
       ...bookmarks.map((b) => ({
@@ -154,6 +164,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenReport,
     onOpenTopics,
     onOpenLexicon,
+    onOpenSnapshots,
+    onOpenBriefing,
+    onOpenTemplates,
     onOpenBackup,
     onOpenCustomizeOverview,
     onShareView,

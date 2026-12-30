@@ -62,3 +62,16 @@ export function generateHostReplyDraft(params: {
   }
   return `${greeting}\n\nThank you so much for staying at ${listingTitle} and leaving such a thoughtful review. ${praiseNote}\n\nYou were a wonderful guest, and you are always welcome back whenever you return to Seattle!`;
 }
+
+export function renderCustomReplyTemplate(
+  templateBody: string,
+  review: ReviewRecord,
+  listingTitle: string
+): string {
+  const firstName = review.reviewerName?.trim().split(/\s+/)[0] || 'there';
+  const topic = review.topics[0] || 'stay';
+  return templateBody
+    .replace(/\{\{\s*guest\s*\}\}/gi, firstName)
+    .replace(/\{\{\s*listing\s*\}\}/gi, listingTitle)
+    .replace(/\{\{\s*topic\s*\}\}/gi, topic);
+}

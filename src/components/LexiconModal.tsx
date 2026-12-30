@@ -2,11 +2,19 @@ import React, { useState } from 'react';
 import { X, Plus, Trash2, RotateCcw } from 'lucide-react';
 import { CustomLexiconMap } from '../types';
 
+interface LexiconImpactSummary {
+  flippedCount: number;
+  affectedCount: number;
+  avgDelta: number;
+  totalReviews: number;
+}
+
 interface LexiconModalProps {
   isOpen: boolean;
   onClose: () => void;
   lexicon: CustomLexiconMap;
   onChangeLexicon: (next: CustomLexiconMap) => void;
+  impactSummary?: LexiconImpactSummary;
 }
 
 const DOMAIN_SUGGESTIONS: Array<{ word: string; score: number; hint: string }> = [
@@ -23,6 +31,7 @@ export const LexiconModal: React.FC<LexiconModalProps> = ({
   onClose,
   lexicon,
   onChangeLexicon,
+  impactSummary,
 }) => {
   const [word, setWord] = useState('');
   const [score, setScore] = useState(0.5);
@@ -143,6 +152,45 @@ export const LexiconModal: React.FC<LexiconModalProps> = ({
               ))}
             </div>
           </form>
+
+          {impactSummary && entries.length > 0 && (
+            <div className="rounded-lg border border-[#CFE0D9] bg-[#EBF3F0]/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <p className="font-semibold text-[#14231F]">Live impact preview</p>
+                <p className="text-[11px] text-[#475550] mt-0.5">
+                  Comparing active rules against stock VADER across {impactSummary.totalReviews} reviews.
+                </p>
+              </div>
+              <div className="flex items-center gap-4 font-mono tabular-nums">
+                <div className="text-right">
+                  <p className="font-sans text-[10px] uppercase tracking-wide text-[#64726D]">Flipped</p>
+                  <p className={`text-sm font-semibold ${impactSummary.flippedCount > 0 ? 'text-[#B45309]' : 'text-[#14231F]'}`}>
+                    {impactSummary.flippedCount}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-sans text-[10px] uppercase tracking-wide text-[#64726D]">Touched</p>
+                  <p className="text-sm font-semibold text-[#14231F]">
+                    {impactSummary.affectedCount}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-sans text-[10px] uppercase tracking-wide text-[#64726D]">Mean shift</p>
+                  <p
+                    className={`text-sm font-semibold ${
+                      impactSummary.avgDelta > 0.0005
+                        ? 'text-[#15803D]'
+                        : impactSummary.avgDelta < -0.0005
+                        ? 'text-[#BE123C]'
+                        : 'text-[#64726D]'
+                    }`}
+                  >
+                    {impactSummary.avgDelta > 0 ? `+${impactSummary.avgDelta.toFixed(3)}` : impactSummary.avgDelta.toFixed(3)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="space-y-2 pt-3 border-t border-[#E2E6E3]">
             <div className="flex items-center justify-between">

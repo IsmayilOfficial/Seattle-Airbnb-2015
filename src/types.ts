@@ -10,7 +10,7 @@ export interface TopicDefinition {
   isCustom?: boolean;
 }
 
-export type TabKey = 'overview' | 'listings' | 'compare' | 'keywords' | 'reviews';
+export type TabKey = 'overview' | 'listings' | 'compare' | 'keywords' | 'reviews' | 'triage';
 
 export type BuiltinDatasetId = 'seattle_airbnb' | 'repo_comments';
 
@@ -298,6 +298,7 @@ export interface OverviewSectionVisibility {
   distribution: boolean;
   mapAndRatings: boolean;
   trends: boolean;
+  sparklines: boolean;
   seasonality: boolean;
   driverLiftAndStats: boolean;
   periodCompare: boolean;
@@ -374,6 +375,39 @@ export interface SavedBookmark {
   createdAt: string;
 }
 
+export interface AnalysisSnapshot {
+  id: string;
+  name: string;
+  createdAt: string;
+  datasetLabel: string;
+  totalReviews: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  neutralPct: number;
+  negativePct: number;
+  mismatchCount: number;
+  thresholds: SentimentThresholds;
+  lexiconCount: number;
+  topNeighborhood: string;
+  weakestNeighborhood: string;
+}
+
+export interface CustomReplyTemplate {
+  id: string;
+  name: string;
+  sentiment: SentimentCategory | 'any';
+  body: string;
+}
+
+export interface NeighborhoodSparklineItem {
+  neighborhood: string;
+  reviewCount: number;
+  avgCompound: number;
+  delta: number; // latest month minus earliest month
+  points: Array<{ month: string; label: string; avgCompound: number; count: number }>;
+}
+
 export interface WorkspaceBackupPayload {
   version: 1;
   exportedAt: string;
@@ -390,4 +424,6 @@ export interface WorkspaceBackupPayload {
   customLexicon?: CustomLexiconMap;
   customTags?: string[];
   suppressedDuplicatesByDataset?: Record<string, string[]>;
+  snapshots?: AnalysisSnapshot[];
+  customReplyTemplates?: CustomReplyTemplate[];
 }

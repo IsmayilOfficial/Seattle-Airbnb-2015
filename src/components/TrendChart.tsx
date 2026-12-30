@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -20,12 +20,32 @@ interface TrendChartProps {
   onSelectMonth: (month: string) => void;
 }
 
+interface TrendChartDatum extends MonthlyTrendPoint {
+  maCompound: number;
+}
+
 export const TrendChart: React.FC<TrendChartProps> = ({
   points,
   thresholds,
   activeMonth,
   onSelectMonth,
 }) => {
+  const [showMA, setShowMA] = useState(false);
+
+  const chartData = useMemo<TrendChartDatum[]>(() => {
+    return points.map((pt, idx) => {
+      const start = Math.max(0, idx - 2);
+      const windowSlice = points.slice(start, idx + 1);
+      const avg =
+        windowSlice.reduce((sum, item) => sum + item.avgCompound, 0) /
+        windowSlice.length;
+      return {
+        ...pt,
+        maCompound: Number(avg.toFixed(3)),
+      };
+    });
+  }, [points]);
+
   if (points.length < 2) {
     return (
       <section className="bg-white border border-[#E2E6E3] rounded-xl p-6">
@@ -63,6 +83,19 @@ export const TrendChart: React.FC<TrendChartProps> = ({
             Highest mood: <strong className="text-[#15803D] font-mono">{bestMonth.label}</strong>{' '}
             ({bestMonth.avgCompound > 0 ? `+${bestMonth.avgCompound}` : bestMonth.avgCompound})
           </span>
+          {points.length >= 3 && (
+            <button
+              type="button"
+              onClick={() => setShowMA((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                showMA
+                  ? 'bg-[#EBF3F0] border-[#1E5B4C] text-[#1E5B4C]'
+                  : 'bg-[#FAFBF9] border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+              }`}
+            >
+              3-mo MA
+            </button>
+          )}
           {activeMonth && (
             <button
               type="button"
@@ -78,7 +111,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
       <div className="h-[260px] w-full">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
-            data={points}
+            data={chartData}
             margin={{ top: 10, right: 12, left: -16, bottom: 4 }}
           >
             <CartesianGrid strokeDasharray="3 3" stroke="#E8ECE9" vertical={false} />
@@ -116,7 +149,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               cursor={{ fill: 'rgba(30, 91, 76, 0.05)' }}
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null;
-                const pt = payload[0].payload as MonthlyTrendPoint;
+                const pt = payload[0].payload as TrendChartDatum;
                 return (
                   <div className="bg-white border border-[#E2E6E3] rounded-lg shadow-md px-3 py-2 text-xs space-y-0.5">
                     <p className="font-semibold text-[#14231F]">{pt.label}</p>
@@ -124,6 +157,11 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                     <p className="font-mono text-[#1E5B4C]">
                       Avg sentiment: {pt.avgCompound > 0 ? `+${pt.avgCompound.toFixed(3)}` : pt.avgCompound.toFixed(3)}
                     </p>
+                    {showMA && (
+                      <p className="font-mono text-[#B45309]">
+                        3-mo MA: {pt.maCompound > 0 ? `+${pt.maCompound.toFixed(3)}` : pt.maCompound.toFixed(3)}
+                      </p>
+                    )}
                     {pt.avgRating !== null && (
                       <p className="font-mono text-[#475550]">Avg rating: {pt.avgRating.toFixed(2)} / 5</p>
                     )}
@@ -146,7 +184,7 @@ export const TrendChart: React.FC<TrendChartProps> = ({
                 onSelectMonth(activeMonth === m ? '' : m);
               }}
             >
-              {points.map((pt) => {
+              {chartData.map((pt) => {
                 const isSelected = activeMonth === pt.month;
                 const isDimmed = Boolean(activeMonth) && !isSelected;
                 return (
@@ -167,12 +205,24 @@ export const TrendChart: React.FC<TrendChartProps> = ({
               dot={{ r: 3.5, fill: '#FFFFFF', stroke: '#1E5B4C', strokeWidth: 2 }}
               activeDot={{ r: 5.5, fill: '#1E5B4C', stroke: '#FFFFFF', strokeWidth: 2 }}
             />
+            {showMA && (
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="maCompound"
+                stroke="#B45309"
+                strokeWidth={2}
+                strokeDasharray="5 4"
+                dot={false}
+                activeDot={{ r: 4, fill: '#B45309', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+              />
+            )}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
 
       <div className="mt-3 pt-3 border-t border-[#E2E6E3] flex flex-wrap items-center justify-between gap-2 text-xs text-[#64726D]">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="w-2.5 h-2.5 rounded-sm bg-[#B7CBC3]" />
             Review volume (left axis)
@@ -181,6 +231,12 @@ export const TrendChart: React.FC<TrendChartProps> = ({
             <span aria-hidden="true" className="w-3 h-0.5 bg-[#1E5B4C]" />
             Mean sentiment (right axis)
           </span>
+          {showMA && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="w-3 border-t-2 border-dashed border-[#B45309]" />
+              3-month moving avg
+            </span>
+          )}
         </div>
         <span className="font-mono">{points.length} months tracked</span>
       </div>

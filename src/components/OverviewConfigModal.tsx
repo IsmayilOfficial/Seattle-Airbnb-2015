@@ -19,7 +19,8 @@ const SECTION_META: Array<{
   { key: 'metrics', label: 'Headline metrics', description: 'KPI cards for average sentiment, ratings, and split counts' },
   { key: 'distribution', label: 'Distribution & listing chart', description: 'Sentiment split donut, score histogram, and top listing bars' },
   { key: 'mapAndRatings', label: 'Seattle map & star ratings', description: 'Interactive neighborhood map with metric switcher and 1–5★ bars' },
-  { key: 'trends', label: 'Monthly trends', description: 'Time-series polarity and review volume chart' },
+  { key: 'trends', label: 'Monthly trends', description: 'Time-series polarity and review volume chart with 3-mo MA toggle' },
+  { key: 'sparklines', label: 'Neighborhood sparkline grid', description: 'Small-multiples monthly sentiment trajectories per neighborhood' },
   { key: 'seasonality', label: 'Seasons & day-of-week', description: 'Seasonal and weekday sentiment breakdown chart' },
   { key: 'driverLiftAndStats', label: 'Driver lift & summary stats', description: 'Topic/term lift diverging bars and quartile statistics panel' },
   { key: 'periodCompare', label: 'Period comparison (H1 vs. H2)', description: 'Date-window filter and half-year momentum deltas' },
@@ -30,6 +31,84 @@ const SECTION_META: Array<{
   { key: 'phraseContrast', label: 'Positive vs. negative phrase contrast', description: 'Distinctive praise phrases contrasted against complaint terms' },
   { key: 'listingsAndKeywords', label: 'Listings table & word cloud', description: 'Compact rollup table and frequent keywords/bigrams' },
   { key: 'healthAudit', label: 'Dataset health audit', description: 'Duplicates, deduplication, missing ratings/dates, and outliers' },
+];
+
+const LAYOUT_PRESETS: Array<{
+  id: string;
+  label: string;
+  config: OverviewSectionVisibility;
+}> = [
+  {
+    id: 'executive',
+    label: 'Executive',
+    config: {
+      executiveTakeaway: true,
+      metrics: true,
+      distribution: true,
+      mapAndRatings: true,
+      trends: true,
+      sparklines: true,
+      seasonality: false,
+      driverLiftAndStats: false,
+      periodCompare: true,
+      valueAndMismatches: false,
+      breakdowns: false,
+      topics: false,
+      topicCoOccurrence: false,
+      phraseContrast: false,
+      listingsAndKeywords: true,
+      healthAudit: false,
+    },
+  },
+  {
+    id: 'host_ops',
+    label: 'Host Ops',
+    config: {
+      executiveTakeaway: true,
+      metrics: true,
+      distribution: false,
+      mapAndRatings: false,
+      trends: false,
+      sparklines: true,
+      seasonality: false,
+      driverLiftAndStats: false,
+      periodCompare: false,
+      valueAndMismatches: true,
+      breakdowns: true,
+      topics: true,
+      topicCoOccurrence: false,
+      phraseContrast: true,
+      listingsAndKeywords: true,
+      healthAudit: true,
+    },
+  },
+  {
+    id: 'research',
+    label: 'Research',
+    config: {
+      executiveTakeaway: false,
+      metrics: true,
+      distribution: true,
+      mapAndRatings: false,
+      trends: true,
+      sparklines: false,
+      seasonality: true,
+      driverLiftAndStats: true,
+      periodCompare: true,
+      valueAndMismatches: true,
+      breakdowns: false,
+      topics: true,
+      topicCoOccurrence: true,
+      phraseContrast: true,
+      listingsAndKeywords: false,
+      healthAudit: true,
+    },
+  },
+  {
+    id: 'all',
+    label: 'All sections',
+    config: { ...DEFAULT_OVERVIEW_SECTIONS },
+  },
 ];
 
 export const OverviewConfigModal: React.FC<OverviewConfigModalProps> = ({
@@ -75,6 +154,22 @@ export const OverviewConfigModal: React.FC<OverviewConfigModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        <div className="px-6 py-3 bg-[#FAFBF9] border-b border-[#E2E6E3] flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-[#64726D] mr-1">
+            Presets
+          </span>
+          {LAYOUT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onChangeSections({ ...preset.config })}
+              className="px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
         </div>
 
         <div className="overflow-y-auto divide-y divide-[#ECEFED] px-6 py-2">

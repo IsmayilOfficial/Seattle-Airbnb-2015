@@ -11,6 +11,7 @@ import {
   MismatchReview,
   MonthlyTrendPoint,
   NeighborhoodMetrics,
+  NeighborhoodSparklineItem,
   PeriodBucketMetric,
   PeriodComparisonResult,
   PhraseContrastItem,
@@ -1766,4 +1767,48 @@ export function attachScorecardBaselines(
   };
 
   return { ...scorecard, baselines };
+}
+
+/**
+ * Computes monthly sentiment sparklines for each neighborhood with >= 2 dated months.
+ */
+export function computeNeighborhoodSparklines(
+  reviews: ReviewRecord[],
+  listingMetaMap: Record<string, ListingMeta>,
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): NeighborhoodSparklineItem[] {
+  const byHood = new Map<string, ReviewRecord[]>();
+  for (const r of reviews) {
+    const hood = listingMetaMap[r.listingId]?.neighborhood ?? r.neighborhood ?? '';
+    if (!hood) continue;
+    const arr = byHood.get(hood) ?? [];
+    arr.push(r);
+    byHood.set(hood, arr);
+  }
+
+  const items: NeighborhoodSparklineItem[] = [];
+  for (const [hood, hoodReviews] of byHood.entries()) {
+    const trends = computeMonthlyTrends(hoodReviews, thresholds);
+    if (trends.length < 2) continue;
+    const avgCompound = Number(
+      (hoodReviews.reduce((s, r) => s + r.compound, 0) / hoodReviews.length).toFixed(3)
+    );
+    const delta = Number(
+      (trends[trends.length - 1].avgCompound - trends[0].avgCompound).toFixed(3)
+    );
+    items.push({
+      neighborhood: hood,
+      reviewCount: hoodReviews.length,
+      avgCompound,
+      delta,
+      points: trends.map((t) => ({
+        month: t.month,
+        label: t.label,
+        avgCompound: t.avgCompound,
+        count: t.count,
+      })),
+    });
+  }
+
+  return items.sort((a, b) => b.avgCompound - a.avgCompound);
 }

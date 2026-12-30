@@ -14,6 +14,8 @@ import {
   Share2,
   LayoutGrid,
   BookOpenCheck,
+  Camera,
+  Presentation,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -41,6 +43,9 @@ interface WorkspaceBarProps {
   onOpenCustomizeOverview: () => void;
   onOpenLexicon: () => void;
   lexiconOverrideCount: number;
+  onOpenSnapshots: () => void;
+  snapshotsCount: number;
+  onOpenBriefing: () => void;
   onShareView: () => void;
   shareCopied: boolean;
   density: DensityMode;
@@ -74,6 +79,9 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onOpenCustomizeOverview,
   onOpenLexicon,
   lexiconOverrideCount,
+  onOpenSnapshots,
+  snapshotsCount,
+  onOpenBriefing,
   onShareView,
   shareCopied,
   density,
@@ -520,6 +528,29 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 <span className="hidden lg:inline">Share</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSnapshots}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Save and diff analysis snapshots"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Snapshots</span>
+            {snapshotsCount > 0 && (
+              <span className="font-mono text-[11px] text-[#64726D]">({snapshotsCount})</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBriefing}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Open full-screen briefing deck (B)"
+          >
+            <Presentation className="w-3.5 h-3.5 text-[#1E5B4C]" />
+            <span className="hidden lg:inline">Briefing</span>
           </button>
 
           <button

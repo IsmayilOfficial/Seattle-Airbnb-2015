@@ -1,5 +1,7 @@
 import {
+  AnalysisSnapshot,
   CustomLexiconMap,
+  CustomReplyTemplate,
   DensityMode,
   OverviewSectionVisibility,
   RawReviewRecord,
@@ -28,9 +30,26 @@ const KEYS = {
   CUSTOM_LEXICON: 'seattle_stays_custom_lexicon_v1',
   CUSTOM_TAGS: 'seattle_stays_custom_tags_v1',
   SUPPRESSED_DUPS: 'seattle_stays_suppressed_dups_v1',
+  SNAPSHOTS: 'seattle_stays_snapshots_v1',
+  REPLY_TEMPLATES: 'seattle_stays_reply_templates_v1',
 };
 
 export const DEFAULT_REVIEW_TAGS = ['Follow-up', 'Resolved', 'Highlight'];
+
+export const DEFAULT_REPLY_TEMPLATES: CustomReplyTemplate[] = [
+  {
+    id: 'tpl-warm-welcome',
+    name: 'Repeat-guest thank you',
+    sentiment: 'positive',
+    body: 'Hi {{guest}}, thank you so much for staying at {{listing}}! We are thrilled the {{topic}} stood out during your visit and would love to welcome you back to Seattle anytime.',
+  },
+  {
+    id: 'tpl-noise-fix',
+    name: 'Noise follow-up',
+    sentiment: 'negative',
+    body: 'Hi {{guest}}, thank you for candid feedback on {{listing}}. We are sorry the noise affected your rest and have added a white-noise machine plus extra acoustic sealing. Please reach out before your next Seattle trip.',
+  },
+];
 
 export const DEFAULT_OVERVIEW_SECTIONS: OverviewSectionVisibility = {
   executiveTakeaway: true,
@@ -38,6 +57,7 @@ export const DEFAULT_OVERVIEW_SECTIONS: OverviewSectionVisibility = {
   distribution: true,
   mapAndRatings: true,
   trends: true,
+  sparklines: true,
   seasonality: true,
   driverLiftAndStats: true,
   periodCompare: true,
@@ -211,7 +231,31 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
       typeof parsed.suppressedDuplicatesByDataset === 'object'
         ? parsed.suppressedDuplicatesByDataset
         : {},
+    snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
+    customReplyTemplates:
+      Array.isArray(parsed.customReplyTemplates) && parsed.customReplyTemplates.length > 0
+        ? parsed.customReplyTemplates
+        : DEFAULT_REPLY_TEMPLATES,
   };
+}
+
+export function loadSnapshots(): AnalysisSnapshot[] {
+  const data = safeRead<AnalysisSnapshot[]>(KEYS.SNAPSHOTS, []);
+  return Array.isArray(data) ? data.filter((s) => s && s.id && s.name) : [];
+}
+
+export function saveSnapshots(snapshots: AnalysisSnapshot[]): void {
+  safeWrite(KEYS.SNAPSHOTS, snapshots);
+}
+
+export function loadReplyTemplates(): CustomReplyTemplate[] {
+  const data = safeRead<CustomReplyTemplate[] | null>(KEYS.REPLY_TEMPLATES, null);
+  if (Array.isArray(data)) return data.filter((t) => t && t.id && t.name && t.body);
+  return DEFAULT_REPLY_TEMPLATES;
+}
+
+export function saveReplyTemplates(templates: CustomReplyTemplate[]): void {
+  safeWrite(KEYS.REPLY_TEMPLATES, templates);
 }
 
 export function loadOverviewSections(): OverviewSectionVisibility {
