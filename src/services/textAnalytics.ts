@@ -1,12 +1,16 @@
 import {
   HistogramBin,
+  HostMetric,
   ListingMeta,
   ListingMetrics,
+  ListingScorecard,
   MismatchReview,
   MonthlyTrendPoint,
   NeighborhoodMetrics,
+  RatingDistributionPoint,
   RawReviewRecord,
   ReviewRecord,
+  RoomTypeMetric,
   SentimentCategory,
   SentimentOverview,
   SentimentThresholds,
@@ -772,3 +776,296 @@ export function computeSentimentOverview(
     topListings: computeListingMetrics(reviews, listingMetaMap, thresholds, topicDefinitions),
   };
 }
+
+/**
+ * Extracts meaningful two-word phrases (bigrams) such as "street noise",
+ * "pike place", or "coffee shops" for deeper keyword exploration.
+ */
+export function computeBigramFrequencies(
+  reviews: ReviewRecord[],
+  options: {
+    stopwords?: Set<string>;
+    maxPhrases?: number;
+    filterSentiment?: 'all' | SentimentCategory;
+    thresholds?: SentimentThresholds;
+  } = {}
+): WordFrequency[] {
+  const stopwords = options.stopwords ?? DEFAULT_STOPWORDS;
+  const maxPhrases = options.maxPhrases ?? 50;
+  const thresholds = options.thresholds ?? DEFAULT_THRESHOLDS;
+
+  const stats: Record<string, { count: number; compoundSum: number }> = {};
+
+  const filtered =
+    options.filterSentiment && options.filterSentiment !== 'all'
+      ? reviews.filter((r) => r.sentiment === options.filterSentiment)
+      : reviews;
+
+  for (const review of filtered) {
+    const cleanText = review.comment
+      .toLowerCase()
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/[^a-z0-9'\s-]/g, ' ');
+
+    const tokens = cleanText
+      .split(/\s+/)
+      .map((t) => t.replace(/^['-]+|['-]+$/g, ''))
+      .filter((t) => t.length >= 2 && !/^\d+$/.test(t));
+
+    const seenInReview = new Set<string>();
+    for (let i = 0; i < tokens.length - 1; i++) {
+      const w1 = tokens[i];
+      const w2 = tokens[i + 1];
+      if (stopwords.has(w1) || stopwords.has(w2)) continue;
+      if (w1.length < 3 || w2.length < 3) continue;
+      const phrase = `${w1} ${w2}`;
+      if (!stats[phrase]) {
+        stats[phrase] = { count: 0, compoundSum: 0 };
+      }
+      stats[phrase].count += 1;
+      if (!seenInReview.has(phrase)) {
+        stats[phrase].compoundSum += review.compound;
+        seenInReview.add(phrase);
+      }
+    }
+  }
+
+  return Object.entries(stats)
+    .filter(([, data]) => data.count >= 2)
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, maxPhrases)
+    .map(([text, data]) => {
+      const lexical = scoreRawText(text).compound;
+      const avgReviewCompound = Number((data.compoundSum / Math.max(1, data.count)).toFixed(3));
+      const effectiveScore = lexical !== 0 ? lexical : avgReviewCompound;
+      return {
+        text,
+        count: data.count,
+        avgReviewCompound,
+        sentimentScore: effectiveScore,
+        sentiment: getSentimentCategory(effectiveScore, thresholds),
+      };
+    });
+}
+
+/**
+ * Computes review count and average sentiment across star ratings 1 to 5.
+ */
+export function computeRatingDistribution(reviews: ReviewRecord[]): RatingDistributionPoint[] {
+  const buckets = new Map<number, { count: number; compoundSum: number }>();
+  for (let s = 1; s <= 5; s++) {
+    buckets.set(s, { count: 0, compoundSum: 0 });
+  }
+
+  let totalRated = 0;
+  for (const r of reviews) {
+    if (typeof r.rating !== 'number' || Number.isNaN(r.rating)) continue;
+    const rounded = Math.max(1, Math.min(5, Math.round(r.rating)));
+    const entry = buckets.get(rounded)!;
+    entry.count += 1;
+    entry.compoundSum += r.compound;
+    totalRated += 1;
+  }
+
+  return [5, 4, 3, 2, 1].map((star) => {
+    const entry = buckets.get(star)!;
+    return {
+      star,
+      label: `${star} ${star === 1 ? 'star' : 'stars'}`,
+      count: entry.count,
+      pct: totalRated > 0 ? Number(((entry.count / totalRated) * 100).toFixed(1)) : 0,
+      avgCompound: entry.count > 0 ? Number((entry.compoundSum / entry.count).toFixed(3)) : 0,
+    };
+  });
+}
+
+/**
+ * Aggregates sentiment, pricing, and rating performance by room type.
+ */
+export function computeRoomTypeMetrics(
+  reviews: ReviewRecord[],
+  listingMetaMap: Record<string, ListingMeta>,
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): RoomTypeMetric[] {
+  const groups = new Map<
+    string,
+    { listingIds: Set<string>; prices: Map<string, number>; count: number; compoundSum: number; ratingSum: number; ratingCount: number; pos: number }
+  >();
+
+  for (const r of reviews) {
+    const meta = listingMetaMap[r.listingId];
+    if (!meta?.roomType) continue;
+    const rt = meta.roomType;
+    const bucket = groups.get(rt) ?? {
+      listingIds: new Set<string>(),
+      prices: new Map<string, number>(),
+      count: 0,
+      compoundSum: 0,
+      ratingSum: 0,
+      ratingCount: 0,
+      pos: 0,
+    };
+    bucket.listingIds.add(r.listingId);
+    if (meta.nightlyPrice > 0) bucket.prices.set(r.listingId, meta.nightlyPrice);
+    bucket.count += 1;
+    bucket.compoundSum += r.compound;
+    if (getSentimentCategory(r.compound, thresholds) === 'positive') bucket.pos += 1;
+    if (typeof r.rating === 'number' && !Number.isNaN(r.rating)) {
+      bucket.ratingSum += r.rating;
+      bucket.ratingCount += 1;
+    }
+    groups.set(rt, bucket);
+  }
+
+  return Array.from(groups.entries())
+    .map(([roomType, b]) => {
+      const priceVals = Array.from(b.prices.values());
+      return {
+        roomType,
+        listingCount: b.listingIds.size,
+        reviewCount: b.count,
+        avgCompound: Number((b.compoundSum / b.count).toFixed(3)),
+        avgRating: b.ratingCount > 0 ? Number((b.ratingSum / b.ratingCount).toFixed(2)) : null,
+        avgPrice:
+          priceVals.length > 0
+            ? Math.round(priceVals.reduce((a, c) => a + c, 0) / priceVals.length)
+            : null,
+        positivePct: Number(((b.pos / b.count) * 100).toFixed(1)),
+      };
+    })
+    .sort((a, b) => b.avgCompound - a.avgCompound);
+}
+
+/**
+ * Aggregates guest sentiment and ratings by host name.
+ */
+export function computeHostMetrics(
+  reviews: ReviewRecord[],
+  listingMetaMap: Record<string, ListingMeta>,
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): HostMetric[] {
+  const groups = new Map<
+    string,
+    { listingIds: Set<string>; count: number; compoundSum: number; ratingSum: number; ratingCount: number; pos: number; neg: number }
+  >();
+
+  for (const r of reviews) {
+    const meta = listingMetaMap[r.listingId];
+    if (!meta?.hostName) continue;
+    const host = meta.hostName;
+    const bucket = groups.get(host) ?? {
+      listingIds: new Set<string>(),
+      count: 0,
+      compoundSum: 0,
+      ratingSum: 0,
+      ratingCount: 0,
+      pos: 0,
+      neg: 0,
+    };
+    bucket.listingIds.add(r.listingId);
+    bucket.count += 1;
+    bucket.compoundSum += r.compound;
+    const cat = getSentimentCategory(r.compound, thresholds);
+    if (cat === 'positive') bucket.pos += 1;
+    if (cat === 'negative') bucket.neg += 1;
+    if (typeof r.rating === 'number' && !Number.isNaN(r.rating)) {
+      bucket.ratingSum += r.rating;
+      bucket.ratingCount += 1;
+    }
+    groups.set(host, bucket);
+  }
+
+  return Array.from(groups.entries())
+    .map(([hostName, b]) => ({
+      hostName,
+      listingIds: Array.from(b.listingIds),
+      listingCount: b.listingIds.size,
+      reviewCount: b.count,
+      avgCompound: Number((b.compoundSum / b.count).toFixed(3)),
+      avgRating: b.ratingCount > 0 ? Number((b.ratingSum / b.ratingCount).toFixed(2)) : null,
+      positivePct: Number(((b.pos / b.count) * 100).toFixed(1)),
+      negativePct: Number(((b.neg / b.count) * 100).toFixed(1)),
+    }))
+    .sort((a, b) => b.avgCompound - a.avgCompound);
+}
+
+/**
+ * Generates an automated rule-based listing scorecard with grade, strengths, and watchouts.
+ */
+export function buildListingScorecard(
+  listing: ListingMetrics,
+  listingReviews: ReviewRecord[],
+  topicDefinitions: TopicDefinition[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): ListingScorecard {
+  const sentComponent = ((listing.avgCompound + 1) / 2) * 55; // 0..55
+  const ratingComponent =
+    listing.avgRating !== null ? (listing.avgRating / 5) * 30 : 21; // 0..30
+  const posComponent = (listing.positivePct / 100) * 15; // 0..15
+  const scoreOutOf100 = Math.round(Math.max(0, Math.min(100, sentComponent + ratingComponent + posComponent)));
+
+  const grade =
+    scoreOutOf100 >= 86
+      ? 'A'
+      : scoreOutOf100 >= 78
+      ? 'A-'
+      : scoreOutOf100 >= 70
+      ? 'B+'
+      : scoreOutOf100 >= 62
+      ? 'B'
+      : scoreOutOf100 >= 54
+      ? 'C+'
+      : 'C';
+
+  const strengths: string[] = [];
+  const watchouts: string[] = [];
+
+  if (listing.positivePct >= 75) {
+    strengths.push(`${listing.positivePct}% of guest reviews express strong positive sentiment.`);
+  }
+  if (listing.avgRating !== null && listing.avgRating >= 4.5) {
+    strengths.push(`High guest rating of ${listing.avgRating.toFixed(2)} out of 5 across ${listing.reviewCount} reviews.`);
+  }
+
+  for (const def of topicDefinitions) {
+    const score = listing.topicScores[def.key];
+    if (!score || score.count === 0 || score.avgCompound === null) continue;
+    if (score.avgCompound >= Math.max(0.45, thresholds.positive)) {
+      strengths.push(`Guests consistently praise ${def.label.toLowerCase()} (${score.avgCompound > 0 ? `+${score.avgCompound.toFixed(2)}` : score.avgCompound.toFixed(2)} avg across ${score.count} mentions).`);
+    } else if (score.avgCompound <= 0.15) {
+      watchouts.push(`${def.label} sentiment dips below expectations (${score.avgCompound > 0 ? `+${score.avgCompound.toFixed(2)}` : score.avgCompound.toFixed(2)} avg across ${score.count} mentions).`);
+    }
+  }
+
+  if (listing.negativePct >= 20) {
+    watchouts.push(`${listing.negativePct}% of reviews are classified as negative under active cutoffs.`);
+  }
+
+  const mismatchCount = computeRatingMismatches(listingReviews, thresholds).length;
+  if (mismatchCount > 0) {
+    watchouts.push(`${mismatchCount} ${mismatchCount === 1 ? 'review shows' : 'reviews show'} a sharp gap between star rating and written sentiment.`);
+  }
+
+  if (strengths.length === 0) {
+    strengths.push(`Steady feedback baseline across ${listing.reviewCount} analyzed reviews.`);
+  }
+  if (watchouts.length === 0) {
+    watchouts.push(`No recurring friction themes flagged under current thresholds.`);
+  }
+
+  const topPhrases = computeBigramFrequencies(listingReviews, {
+    maxPhrases: 5,
+    thresholds,
+  }).map((p) => p.text);
+
+  return {
+    listing,
+    grade,
+    scoreOutOf100,
+    strengths: strengths.slice(0, 4),
+    watchouts: watchouts.slice(0, 4),
+    topPhrases,
+    mismatchCount,
+  };
+}
+

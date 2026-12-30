@@ -185,6 +185,47 @@ export interface ScoreRangeFilter {
   max: number;
 }
 
+export interface RatingDistributionPoint {
+  star: number;
+  label: string;
+  count: number;
+  pct: number;
+  avgCompound: number;
+}
+
+export interface RoomTypeMetric {
+  roomType: string;
+  listingCount: number;
+  reviewCount: number;
+  avgCompound: number;
+  avgRating: number | null;
+  avgPrice: number | null;
+  positivePct: number;
+}
+
+export interface HostMetric {
+  hostName: string;
+  listingIds: string[];
+  listingCount: number;
+  reviewCount: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  negativePct: number;
+}
+
+export interface ListingScorecard {
+  listing: ListingMetrics;
+  grade: string;
+  scoreOutOf100: number;
+  strengths: string[];
+  watchouts: string[];
+  topPhrases: string[];
+  mismatchCount: number;
+}
+
+export type DensityMode = 'comfortable' | 'compact';
+
 export interface ActiveFilters {
   sentiment: SentimentCategory | 'all';
   listingId: string;
@@ -192,7 +233,28 @@ export interface ActiveFilters {
   topic: TopicKey | '';
   keyword: string;
   month: string;
+  rating: number | null;
   mismatchOnly: boolean;
   scoreRange: ScoreRangeFilter | null;
   search: string;
 }
+
+export interface SavedBookmark {
+  id: string;
+  name: string;
+  filters: ActiveFilters;
+  createdAt: string;
+}
+
+export interface WorkspaceBackupPayload {
+  version: 1;
+  exportedAt: string;
+  thresholds: SentimentThresholds;
+  topicDefinitions: TopicDefinition[];
+  customStopwords: string[];
+  customDatasets: SavedCustomDataset[];
+  addedReviewsByDataset: Record<string, RawReviewRecord[]>;
+  bookmarks: SavedBookmark[];
+  density: DensityMode;
+}
+

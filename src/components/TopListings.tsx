@@ -1,6 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { ArrowUpDown, GitCompare } from 'lucide-react';
-import { ListingMetrics, NeighborhoodMetrics, SentimentThresholds } from '../types';
+import { ArrowUpDown, GitCompare, Download, ClipboardCheck } from 'lucide-react';
+import {
+  DensityMode,
+  ListingMetrics,
+  NeighborhoodMetrics,
+  SentimentThresholds,
+} from '../types';
 
 interface TopListingsProps {
   listings: ListingMetrics[];
@@ -8,15 +13,35 @@ interface TopListingsProps {
   thresholds: SentimentThresholds;
   activeListingId: string;
   activeNeighborhood: string;
+  density?: DensityMode;
   onSelectListing: (listingId: string) => void;
   onSelectNeighborhood: (neighborhood: string) => void;
   onCompareListing: (listingId: string) => void;
   onCompareNeighborhood: (neighborhood: string) => void;
+  onOpenScorecard: (listingId: string) => void;
   compact?: boolean;
   onViewAll?: () => void;
 }
 
 type SortKey = 'sentiment' | 'rating' | 'reviews' | 'positive' | 'price';
+
+function triggerCsvDownload(filename: string, headers: string[], rows: Array<Array<string | number>>) {
+  const csv = [
+    headers.join(','),
+    ...rows.map((r) =>
+      r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
+    ),
+  ].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export const TopListings: React.FC<TopListingsProps> = ({
   listings,
@@ -24,15 +49,19 @@ export const TopListings: React.FC<TopListingsProps> = ({
   thresholds,
   activeListingId,
   activeNeighborhood,
+  density = 'comfortable',
   onSelectListing,
   onSelectNeighborhood,
   onCompareListing,
   onCompareNeighborhood,
+  onOpenScorecard,
   compact = false,
   onViewAll,
 }) => {
   const [sortKey, setSortKey] = useState<SortKey>('sentiment');
   const [viewMode, setViewMode] = useState<'listings' | 'neighborhoods'>('listings');
+
+  const rowPad = density === 'compact' ? 'py-2' : 'py-3';
 
   const neighborhoods = useMemo(() => {
     const set = new Set<string>();
@@ -92,6 +121,45 @@ export const TopListings: React.FC<TopListingsProps> = ({
   const hasRatings = listings.some((l) => l.avgRating !== null);
   const hasPrices = listings.some((l) => Boolean(l.nightlyPrice));
 
+  const handleExportRollup = () => {
+    if (effectiveMode === 'neighborhoods') {
+      triggerCsvDownload(
+        `seattle_stays_neighborhood_rollup_${Date.now()}.csv`,
+        ['neighborhood', 'listings', 'reviews', 'avg_price', 'avg_rating', 'avg_sentiment', 'positive_pct', 'neutral_pct', 'negative_pct'],
+        displayedNeighborhoods.map((n) => [
+          n.neighborhood,
+          n.listingCount,
+          n.reviewCount,
+          n.avgPrice ?? '',
+          n.avgRating ?? '',
+          n.avgCompound,
+          n.positivePct,
+          n.neutralPct,
+          n.negativePct,
+        ])
+      );
+    } else {
+      triggerCsvDownload(
+        `seattle_stays_listings_rollup_${Date.now()}.csv`,
+        ['listing_id', 'title', 'neighborhood', 'room_type', 'nightly_price', 'host_name', 'reviews', 'avg_rating', 'avg_sentiment', 'positive_pct', 'neutral_pct', 'negative_pct'],
+        displayedListings.map((l) => [
+          l.listingId,
+          l.title,
+          l.neighborhood ?? '',
+          l.roomType ?? '',
+          l.nightlyPrice ?? '',
+          l.hostName ?? '',
+          l.reviewCount,
+          l.avgRating ?? '',
+          l.avgCompound,
+          l.positivePct,
+          l.neutralPct,
+          l.negativePct,
+        ])
+      );
+    }
+  };
+
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl overflow-hidden">
       <div className="p-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E6E3]">
@@ -108,7 +176,7 @@ export const TopListings: React.FC<TopListingsProps> = ({
               ? 'Highest mean VADER sentiment across current dataset.'
               : effectiveMode === 'neighborhoods'
               ? 'Aggregated metrics grouped by neighborhood. Click a row to filter reviews.'
-              : 'Click any row to filter reviews, or send a listing to multi-item compare.'}
+              : 'Click any row to filter reviews, open a scorecard, or compare side by side.'}
           </p>
         </div>
 
@@ -157,21 +225,31 @@ export const TopListings: React.FC<TopListingsProps> = ({
           )}
 
           {!compact && (
-            <div className="inline-flex items-center gap-1.5">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#64726D]" />
-              <select
-                aria-label="Sort rows"
-                value={sortKey}
-                onChange={(e) => setSortKey(e.target.value as SortKey)}
-                className="px-3 py-1.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+            <>
+              <div className="inline-flex items-center gap-1.5">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#64726D]" />
+                <select
+                  aria-label="Sort rows"
+                  value={sortKey}
+                  onChange={(e) => setSortKey(e.target.value as SortKey)}
+                  className="px-3 py-1.5 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+                >
+                  <option value="sentiment">Sort by sentiment</option>
+                  {hasRatings && <option value="rating">Sort by rating</option>}
+                  <option value="positive">Sort by % positive</option>
+                  <option value="reviews">Sort by review count</option>
+                  {hasPrices && <option value="price">Sort by price</option>}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportRollup}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E6E3] bg-white hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-xs font-medium text-[#14231F] cursor-pointer whitespace-nowrap"
               >
-                <option value="sentiment">Sort by sentiment</option>
-                {hasRatings && <option value="rating">Sort by rating</option>}
-                <option value="positive">Sort by % positive</option>
-                <option value="reviews">Sort by review count</option>
-                {hasPrices && <option value="price">Sort by price</option>}
-              </select>
-            </div>
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+            </>
           )}
 
           {compact && onViewAll && (
@@ -225,10 +303,10 @@ export const TopListings: React.FC<TopListingsProps> = ({
                       isSelected ? 'bg-[#EBF3F0]' : 'hover:bg-[#F6F7F5]'
                     }`}
                   >
-                    <td className="py-3 pl-6 pr-3 font-mono text-xs text-[#64726D] tabular-nums">
+                    <td className={`${rowPad} pl-6 pr-3 font-mono text-xs text-[#64726D] tabular-nums`}>
                       {idx + 1}
                     </td>
-                    <td className="py-3 px-3 min-w-[190px]">
+                    <td className={`${rowPad} px-3 min-w-[190px]`}>
                       <p className="font-medium text-[#14231F] text-sm">{hood.neighborhood}</p>
                       <p className="text-xs text-[#64726D] mt-0.5">
                         {hood.listingCount} {hood.listingCount === 1 ? 'listing' : 'listings'}
@@ -238,19 +316,19 @@ export const TopListings: React.FC<TopListingsProps> = ({
                       </p>
                     </td>
                     {hasPrices && (
-                      <td className="py-3 px-3 text-right font-mono text-xs text-[#475550] tabular-nums">
+                      <td className={`${rowPad} px-3 text-right font-mono text-xs text-[#475550] tabular-nums`}>
                         {hood.avgPrice !== null ? `$${hood.avgPrice}/nt` : '—'}
                       </td>
                     )}
                     {hasRatings && (
-                      <td className="py-3 px-3 text-right font-mono text-xs text-[#14231F] tabular-nums">
+                      <td className={`${rowPad} px-3 text-right font-mono text-xs text-[#14231F] tabular-nums`}>
                         {hood.avgRating !== null ? hood.avgRating.toFixed(2) : '—'}
                       </td>
                     )}
-                    <td className="py-3 px-3 text-right font-mono text-xs text-[#475550] tabular-nums">
+                    <td className={`${rowPad} px-3 text-right font-mono text-xs text-[#475550] tabular-nums`}>
                       {hood.reviewCount}
                     </td>
-                    <td className="py-3 px-3 text-right">
+                    <td className={`${rowPad} px-3 text-right`}>
                       <div className="inline-flex flex-col items-end gap-1">
                         <div className="w-20 h-1.5 bg-[#ECEFED] rounded-full overflow-hidden flex">
                           <div style={{ width: `${hood.positivePct}%` }} className="bg-[#15803D]" />
@@ -262,11 +340,11 @@ export const TopListings: React.FC<TopListingsProps> = ({
                         </span>
                       </div>
                     </td>
-                    <td className={`py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
+                    <td className={`${rowPad} px-3 text-right font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
                       {scoreText}
                     </td>
                     <td
-                      className="py-3 pl-3 pr-6 text-right"
+                      className={`${rowPad} pl-3 pr-6 text-right`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -293,7 +371,7 @@ export const TopListings: React.FC<TopListingsProps> = ({
                 <th className="py-2.5 px-3 text-right">Reviews</th>
                 <th className="py-2.5 px-3 text-right">Split</th>
                 <th className="py-2.5 px-3 text-right">Sentiment</th>
-                <th className="py-2.5 pl-3 pr-6 text-right w-28">Action</th>
+                <th className="py-2.5 pl-3 pr-6 text-right w-44">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECEFED] text-sm">
@@ -318,10 +396,10 @@ export const TopListings: React.FC<TopListingsProps> = ({
                       isSelected ? 'bg-[#EBF3F0]' : 'hover:bg-[#F6F7F5]'
                     }`}
                   >
-                    <td className="py-3 pl-6 pr-3 font-mono text-xs text-[#64726D] tabular-nums">
+                    <td className={`${rowPad} pl-6 pr-3 font-mono text-xs text-[#64726D] tabular-nums`}>
                       {idx + 1}
                     </td>
-                    <td className="py-3 px-3 min-w-[200px]">
+                    <td className={`${rowPad} px-3 min-w-[200px]`}>
                       <p className="font-medium text-[#14231F] text-sm leading-snug">
                         {listing.title}
                       </p>
@@ -336,14 +414,14 @@ export const TopListings: React.FC<TopListingsProps> = ({
                       </p>
                     </td>
                     {hasRatings && (
-                      <td className="py-3 px-3 text-right font-mono text-xs text-[#14231F] tabular-nums">
+                      <td className={`${rowPad} px-3 text-right font-mono text-xs text-[#14231F] tabular-nums`}>
                         {listing.avgRating !== null ? listing.avgRating.toFixed(2) : '—'}
                       </td>
                     )}
-                    <td className="py-3 px-3 text-right font-mono text-xs text-[#475550] tabular-nums">
+                    <td className={`${rowPad} px-3 text-right font-mono text-xs text-[#475550] tabular-nums`}>
                       {listing.reviewCount}
                     </td>
-                    <td className="py-3 px-3 text-right">
+                    <td className={`${rowPad} px-3 text-right`}>
                       <div className="inline-flex flex-col items-end gap-1">
                         <div className="w-20 h-1.5 bg-[#ECEFED] rounded-full overflow-hidden flex">
                           <div style={{ width: `${listing.positivePct}%` }} className="bg-[#15803D]" />
@@ -355,21 +433,32 @@ export const TopListings: React.FC<TopListingsProps> = ({
                         </span>
                       </div>
                     </td>
-                    <td className={`py-3 px-3 text-right font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
+                    <td className={`${rowPad} px-3 text-right font-mono text-sm font-semibold tabular-nums ${scoreClass}`}>
                       {scoreText}
                     </td>
                     <td
-                      className="py-3 pl-3 pr-6 text-right"
+                      className={`${rowPad} pl-3 pr-6 text-right`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => onCompareListing(listing.listingId)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-[#475550] hover:text-[#1E5B4C] hover:bg-[#EBF3F0] transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <GitCompare className="w-3.5 h-3.5" />
-                        Compare
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenScorecard(listing.listingId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-[#475550] hover:text-[#1E5B4C] hover:bg-[#EBF3F0] transition-colors cursor-pointer whitespace-nowrap"
+                          title="Open automated scorecard"
+                        >
+                          <ClipboardCheck className="w-3.5 h-3.5" />
+                          Scorecard
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCompareListing(listing.listingId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-[#475550] hover:text-[#1E5B4C] hover:bg-[#EBF3F0] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <GitCompare className="w-3.5 h-3.5" />
+                          Compare
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

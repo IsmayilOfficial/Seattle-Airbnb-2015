@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveFilters,
+  DensityMode,
   ReviewRecord,
   SentimentCategory,
   SentimentThresholds,
@@ -28,6 +29,7 @@ interface ReviewExplorerProps {
   filters: ActiveFilters;
   thresholds: SentimentThresholds;
   localReviewIds: Set<string | number>;
+  density?: DensityMode;
   onUpdateFilters: (patch: Partial<ActiveFilters>) => void;
   onClearAllFilters: () => void;
   onEditLocalReview: (
@@ -35,6 +37,7 @@ interface ReviewExplorerProps {
     patch: { comment: string; rating?: number; reviewerName?: string }
   ) => void;
   onDeleteLocalReview: (id: string | number) => void;
+  onBulkDeleteLocalReviews: (ids: Array<string | number>) => void;
 }
 
 export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
@@ -45,14 +48,17 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   filters,
   thresholds,
   localReviewIds,
+  density = 'comfortable',
   onUpdateFilters,
   onClearAllFilters,
   onEditLocalReview,
   onDeleteLocalReview,
+  onBulkDeleteLocalReviews,
 }) => {
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
   const [highlightTokens, setHighlightTokens] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
 
   // Inline edit state for locally saved reviews
   const [editingId, setEditingId] = useState<string | number | null>(null);
@@ -60,10 +66,12 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const [editRating, setEditRating] = useState('');
   const [editName, setEditName] = useState('');
 
-  const pageSize = 12;
+  const pageSize = density === 'compact' ? 18 : 12;
+  const rowPadding = density === 'compact' ? 'px-5 py-2.5' : 'px-6 py-4';
 
   useEffect(() => {
     setCurrentPage(1);
+    setSelectedIds(new Set());
   }, [
     filters.sentiment,
     filters.listingId,
@@ -71,6 +79,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
     filters.topic,
     filters.keyword,
     filters.month,
+    filters.rating,
     filters.mismatchOnly,
     filters.scoreRange,
     filters.search,
@@ -121,7 +130,40 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
     setEditingId(null);
   };
 
-  const exportCSV = () => {
+  const toggleSelect = (id: string | number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    paginated.length > 0 && paginated.every((r) => selectedIds.has(r.id));
+
+  const toggleSelectVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const r of paginated) next.delete(r.id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const r of paginated) next.add(r.id);
+        return next;
+      });
+    }
+  };
+
+  const selectedLocalIds = useMemo(
+    () => Array.from(selectedIds).filter((id) => localReviewIds.has(id)),
+    [selectedIds, localReviewIds]
+  );
+
+  const exportRowsCSV = (rowsToExport: ReviewRecord[], filenamePrefix: string) => {
     const headers = [
       'id',
       'listing_id',
@@ -136,7 +178,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
       'sentiment',
       'topics',
     ];
-    const rows = sorted.map((r) => [
+    const rows = rowsToExport.map((r) => [
       r.id,
       `"${r.listingId.replace(/"/g, '""')}"`,
       `"${(listingTitleMap[r.listingId] ?? r.listingId).replace(/"/g, '""')}"`,
@@ -155,7 +197,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `seattle_stays_reviews_${Date.now()}.csv`;
+    link.download = `${filenamePrefix}_${Date.now()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -193,7 +235,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
 
           <button
             type="button"
-            onClick={exportCSV}
+            onClick={() => exportRowsCSV(sorted, 'seattle_stays_reviews')}
             disabled={sorted.length === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -275,23 +317,78 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
         </div>
       </div>
 
-      {/* Subtle inline highlight legend */}
-      {highlightTokens && paginated.length > 0 && (
-        <div className="px-6 py-2 bg-white border-b border-[#ECEFED] text-[11px] text-[#64726D] flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="px-1 rounded bg-[#ECFDF3] text-[#15803D] font-medium">word</span>
-            Positive signal
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="px-1 rounded bg-[#FFF1F2] text-[#BE123C] font-medium">word</span>
-            Negative signal
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4 text-[#14231F]">
-              word
-            </span>
-            Matched topic term
-          </span>
+      {/* Bulk selection bar + legend */}
+      {paginated.length > 0 && (
+        <div className="px-6 py-2.5 bg-white border-b border-[#ECEFED] text-[11px] text-[#64726D] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[#14231F] font-medium">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleSelectVisible}
+                className="accent-[#1E5B4C] cursor-pointer"
+              />
+              Select page ({paginated.length})
+            </label>
+
+            {selectedIds.size > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pl-2 border-l border-[#E2E6E3]">
+                <span className="font-mono text-[#14231F]">
+                  {selectedIds.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportRowsCSV(
+                      sorted.filter((r) => selectedIds.has(r.id)),
+                      'seattle_stays_selected'
+                    )
+                  }
+                  className="text-[#1E5B4C] font-semibold hover:underline cursor-pointer"
+                >
+                  Export selected CSV
+                </button>
+                {selectedLocalIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBulkDeleteLocalReviews(selectedLocalIds);
+                      setSelectedIds(new Set());
+                    }}
+                    className="text-[#BE123C] font-semibold hover:underline cursor-pointer"
+                  >
+                    Delete {selectedLocalIds.length} local
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
+          {highlightTokens && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="px-1 rounded bg-[#ECFDF3] text-[#15803D] font-medium">word</span>
+                Positive
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="px-1 rounded bg-[#FFF1F2] text-[#BE123C] font-medium">word</span>
+                Negative
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4 text-[#14231F]">
+                  word
+                </span>
+                Topic term
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -315,6 +412,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           paginated.map((review) => {
             const isLocal = localReviewIds.has(review.id);
             const isEditing = editingId === review.id;
+            const isChecked = selectedIds.has(review.id);
             const labelColor =
               review.sentiment === 'positive'
                 ? 'text-[#15803D]'
@@ -327,174 +425,189 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                 ? `+${review.compound.toFixed(4)}`
                 : review.compound.toFixed(4);
 
-            const tokens = highlightTokens && !isEditing
-              ? buildHighlightTokens(review.comment, topicDefinitions)
-              : null;
+            const tokens =
+              highlightTokens && !isEditing
+                ? buildHighlightTokens(review.comment, topicDefinitions)
+                : null;
 
             return (
               <article
                 key={review.id}
-                className="px-6 py-4 hover:bg-[#FAFBFA] transition-colors"
+                className={`${rowPadding} transition-colors flex gap-3 ${
+                  isChecked ? 'bg-[#EBF3F0]/50' : 'hover:bg-[#FAFBFA]'
+                }`}
               >
-                <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2 mb-1.5">
-                  <div className="text-xs text-[#64726D] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateFilters({ listingId: review.listingId })}
-                      className="font-semibold text-[#14231F] hover:text-[#1E5B4C] cursor-pointer"
-                    >
-                      {listingTitleMap[review.listingId] ?? review.listingId}
-                    </button>
-                    {review.reviewerName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{review.reviewerName}</span>
-                      </>
-                    )}
-                    {review.date && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{review.date}</span>
-                      </>
-                    )}
-                    {typeof review.rating === 'number' && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{review.rating.toFixed(1)} / 5</span>
-                      </>
-                    )}
-                    {review.topics.length > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{review.topics.map((k) => topicLabelMap[k] ?? k).join(', ')}</span>
-                      </>
-                    )}
-                    {isLocal && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#1E5B4C] font-medium">Saved locally</span>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="text-xs font-mono shrink-0 flex items-center gap-3 tabular-nums">
-                    <span className="text-[#64726D] hidden sm:inline">
-                      pos {review.positive.toFixed(2)} · neu {review.neutral.toFixed(2)} · neg{' '}
-                      {review.negative.toFixed(2)}
-                    </span>
-                    <span className={`font-semibold capitalize ${labelColor}`}>
-                      {review.sentiment} {scoreText}
-                    </span>
-                    {isLocal && !isEditing && (
-                      <span className="inline-flex items-center gap-1 ml-1">
-                        <button
-                          type="button"
-                          onClick={() => startEditing(review)}
-                          aria-label="Edit saved review"
-                          className="p-1 text-[#64726D] hover:text-[#1E5B4C] cursor-pointer"
-                          title="Edit review"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteLocalReview(review.id)}
-                          aria-label="Delete saved review"
-                          className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
-                          title="Delete review"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </span>
-                    )}
-                  </div>
+                <div className="pt-0.5 shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={() => toggleSelect(review.id)}
+                    aria-label={`Select review ${review.id}`}
+                    className="accent-[#1E5B4C] cursor-pointer"
+                  />
                 </div>
 
-                {isEditing ? (
-                  <div className="mt-2 space-y-2.5 max-w-[78ch]">
-                    <textarea
-                      rows={3}
-                      value={editComment}
-                      onChange={(e) => setEditComment(e.target.value)}
-                      className="w-full p-2.5 rounded-lg bg-white border border-[#1E5B4C] text-sm text-[#14231F] leading-relaxed"
-                    />
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder="Guest name"
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F] w-36"
-                      />
-                      <select
-                        value={editRating}
-                        onChange={(e) => setEditRating(e.target.value)}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F]"
-                      >
-                        <option value="">Unrated</option>
-                        <option value="5">5 stars</option>
-                        <option value="4">4 stars</option>
-                        <option value="3">3 stars</option>
-                        <option value="2">2 stars</option>
-                        <option value="1">1 star</option>
-                      </select>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2 mb-1.5">
+                    <div className="text-xs text-[#64726D] flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <button
                         type="button"
-                        onClick={commitEdit}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E5B4C] text-white font-medium cursor-pointer"
+                        onClick={() => onUpdateFilters({ listingId: review.listingId })}
+                        className="font-semibold text-[#14231F] hover:text-[#1E5B4C] cursor-pointer"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Save
+                        {listingTitleMap[review.listingId] ?? review.listingId}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#64726D] hover:text-[#14231F] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        Cancel
-                      </button>
+                      {review.reviewerName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{review.reviewerName}</span>
+                        </>
+                      )}
+                      {review.date && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{review.date}</span>
+                        </>
+                      )}
+                      {typeof review.rating === 'number' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{review.rating.toFixed(1)} / 5</span>
+                        </>
+                      )}
+                      {review.topics.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{review.topics.map((k) => topicLabelMap[k] ?? k).join(', ')}</span>
+                        </>
+                      )}
+                      {isLocal && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#1E5B4C] font-medium">Saved locally</span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="text-xs font-mono shrink-0 flex items-center gap-3 tabular-nums">
+                      <span className="text-[#64726D] hidden sm:inline">
+                        pos {review.positive.toFixed(2)} · neu {review.neutral.toFixed(2)} · neg{' '}
+                        {review.negative.toFixed(2)}
+                      </span>
+                      <span className={`font-semibold capitalize ${labelColor}`}>
+                        {review.sentiment} {scoreText}
+                      </span>
+                      {isLocal && !isEditing && (
+                        <span className="inline-flex items-center gap-1 ml-1">
+                          <button
+                            type="button"
+                            onClick={() => startEditing(review)}
+                            aria-label="Edit saved review"
+                            className="p-1 text-[#64726D] hover:text-[#1E5B4C] cursor-pointer"
+                            title="Edit review"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteLocalReview(review.id)}
+                            aria-label="Delete saved review"
+                            className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
+                            title="Delete review"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      )}
                     </div>
                   </div>
-                ) : (
-                  <p className="text-sm text-[#14231F] leading-relaxed max-w-[78ch]">
-                    {tokens
-                      ? tokens.map((tok, i) => {
-                          const hasTopic = tok.topics.length > 0;
-                          if (tok.polarity === 'neutral' && !hasTopic) {
-                            return <React.Fragment key={i}>{tok.text}</React.Fragment>;
-                          }
-                          const cls =
-                            tok.polarity === 'positive'
-                              ? 'px-0.5 rounded bg-[#ECFDF3] text-[#15803D]'
-                              : tok.polarity === 'negative'
-                              ? 'px-0.5 rounded bg-[#FFF1F2] text-[#BE123C]'
+
+                  {isEditing ? (
+                    <div className="mt-2 space-y-2.5 max-w-[78ch]">
+                      <textarea
+                        rows={3}
+                        value={editComment}
+                        onChange={(e) => setEditComment(e.target.value)}
+                        className="w-full p-2.5 rounded-lg bg-white border border-[#1E5B4C] text-sm text-[#14231F] leading-relaxed"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Guest name"
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F] w-36"
+                        />
+                        <select
+                          value={editRating}
+                          onChange={(e) => setEditRating(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F]"
+                        >
+                          <option value="">Unrated</option>
+                          <option value="5">5 stars</option>
+                          <option value="4">4 stars</option>
+                          <option value="3">3 stars</option>
+                          <option value="2">2 stars</option>
+                          <option value="1">1 star</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={commitEdit}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E5B4C] text-white font-medium cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-[#14231F] leading-relaxed max-w-[78ch]">
+                      {tokens
+                        ? tokens.map((tok, i) => {
+                            const hasTopic = tok.topics.length > 0;
+                            if (tok.polarity === 'neutral' && !hasTopic) {
+                              return <React.Fragment key={i}>{tok.text}</React.Fragment>;
+                            }
+                            const cls =
+                              tok.polarity === 'positive'
+                                ? 'px-0.5 rounded bg-[#ECFDF3] text-[#15803D]'
+                                : tok.polarity === 'negative'
+                                ? 'px-0.5 rounded bg-[#FFF1F2] text-[#BE123C]'
+                                : '';
+                            const topicCls = hasTopic
+                              ? 'underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4'
                               : '';
-                          const topicCls = hasTopic
-                            ? 'underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4'
-                            : '';
-                          const titleParts: string[] = [];
-                          if (tok.polarity !== 'neutral') {
-                            titleParts.push(
-                              `VADER word score: ${tok.score > 0 ? `+${tok.score.toFixed(2)}` : tok.score.toFixed(2)}`
+                            const titleParts: string[] = [];
+                            if (tok.polarity !== 'neutral') {
+                              titleParts.push(
+                                `VADER word score: ${tok.score > 0 ? `+${tok.score.toFixed(2)}` : tok.score.toFixed(2)}`
+                              );
+                            }
+                            if (hasTopic) {
+                              titleParts.push(`Topic: ${tok.topics.join(', ')}`);
+                            }
+                            return (
+                              <span
+                                key={i}
+                                title={titleParts.join(' · ')}
+                                className={`${cls} ${topicCls}`}
+                              >
+                                {tok.text}
+                              </span>
                             );
-                          }
-                          if (hasTopic) {
-                            titleParts.push(`Topic: ${tok.topics.join(', ')}`);
-                          }
-                          return (
-                            <span
-                              key={i}
-                              title={titleParts.join(' · ')}
-                              className={`${cls} ${topicCls}`}
-                            >
-                              {tok.text}
-                            </span>
-                          );
-                        })
-                      : review.comment}
-                  </p>
-                )}
+                          })
+                        : review.comment}
+                    </p>
+                  )}
+                </div>
               </article>
             );
           })

@@ -8,9 +8,14 @@ import {
   Pencil,
   Check,
   Printer,
+  Search,
+  Bookmark,
+  Rows3,
 } from 'lucide-react';
 import {
   ActiveFilters,
+  DensityMode,
+  SavedBookmark,
   SavedCustomDataset,
   SentimentThresholds,
   TopicDefinition,
@@ -29,6 +34,13 @@ interface WorkspaceBarProps {
   onChangeThresholds: (next: SentimentThresholds) => void;
   onOpenSandbox: () => void;
   onOpenReport: () => void;
+  onOpenCommand: () => void;
+  density: DensityMode;
+  onToggleDensity: () => void;
+  bookmarks: SavedBookmark[];
+  onSaveBookmark: (name: string) => void;
+  onApplyBookmark: (bookmark: SavedBookmark) => void;
+  onDeleteBookmark: (id: string) => void;
   topicDefinitions: TopicDefinition[];
   filters: ActiveFilters;
   onUpdateFilters: (patch: Partial<ActiveFilters>) => void;
@@ -50,6 +62,13 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onChangeThresholds,
   onOpenSandbox,
   onOpenReport,
+  onOpenCommand,
+  density,
+  onToggleDensity,
+  bookmarks,
+  onSaveBookmark,
+  onApplyBookmark,
+  onDeleteBookmark,
   topicDefinitions,
   filters,
   onUpdateFilters,
@@ -59,21 +78,27 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   listingTitleMap,
 }) => {
   const [thresholdOpen, setThresholdOpen] = useState(false);
+  const [bookmarkOpen, setBookmarkOpen] = useState(false);
+  const [bookmarkName, setBookmarkName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
+  const bookmarkRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setThresholdOpen(false);
       }
+      if (bookmarkRef.current && !bookmarkRef.current.contains(e.target as Node)) {
+        setBookmarkOpen(false);
+      }
     };
-    if (thresholdOpen) {
+    if (thresholdOpen || bookmarkOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [thresholdOpen]);
+  }, [thresholdOpen, bookmarkOpen]);
 
   const hasActiveFilters =
     filters.sentiment !== 'all' ||
@@ -82,6 +107,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
     Boolean(filters.topic) ||
     Boolean(filters.keyword) ||
     Boolean(filters.month) ||
+    filters.rating !== null ||
     filters.mismatchOnly ||
     Boolean(filters.scoreRange) ||
     Boolean(filters.search.trim());
@@ -103,10 +129,16 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
     setRenamingId(null);
   };
 
+  const handleSaveBookmark = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bookmarkName.trim()) return;
+    onSaveBookmark(bookmarkName.trim());
+    setBookmarkName('');
+  };
+
   return (
     <div className="space-y-3 no-print">
-      {/* Main single-row workspace toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-[#E2E6E3]">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pb-4 border-b border-[#E2E6E3]">
         {/* Dataset switcher */}
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -225,17 +257,30 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
           </div>
         </div>
 
-        {/* Threshold control + live sandbox + printable report */}
+        {/* Workspace Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenCommand}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Quick jump (Cmd/Ctrl+K)"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Jump</span>
+            <kbd className="font-mono text-[10px] text-[#64726D] px-1 py-0.5 rounded bg-[#F6F7F5] border border-[#E2E6E3]">
+              ⌘K
+            </kbd>
+          </button>
+
+          {/* Threshold popover */}
           <div className="relative" ref={popoverRef}>
             <button
               type="button"
               onClick={() => setThresholdOpen((v) => !v)}
               aria-expanded={thresholdOpen}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#CBD3CE] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#CBD3CE] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#1E5B4C]" />
-              <span>Thresholds:</span>
               <span className="font-mono text-[#1E5B4C]">
                 +{thresholds.positive.toFixed(2)} / {thresholds.negative.toFixed(2)}
               </span>
@@ -249,7 +294,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                     VADER Sentiment Cutoffs
                   </h3>
                   <p className="text-xs text-[#64726D] mt-0.5">
-                    Adjust how compound scores classify reviews as positive, neutral, or negative. Changes update every chart live.
+                    Adjust how compound scores classify reviews. Updates every chart live.
                   </p>
                 </div>
 
@@ -326,16 +371,92 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                     />
                   </div>
                 </div>
-
-                <div className="pt-2 border-t border-[#E2E6E3] flex items-center justify-between text-xs text-[#64726D]">
-                  <span>Neutral band</span>
-                  <span className="font-mono text-[#14231F]">
-                    {thresholds.negative.toFixed(2)} to +{thresholds.positive.toFixed(2)}
-                  </span>
-                </div>
               </div>
             )}
           </div>
+
+          {/* Bookmarks popover */}
+          <div className="relative" ref={bookmarkRef}>
+            <button
+              type="button"
+              onClick={() => setBookmarkOpen((v) => !v)}
+              aria-expanded={bookmarkOpen}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Saved filter bookmarks"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-[#1E5B4C]" />
+              <span className="hidden sm:inline">Bookmarks</span>
+              {bookmarks.length > 0 && (
+                <span className="font-mono text-[#64726D]">({bookmarks.length})</span>
+              )}
+            </button>
+
+            {bookmarkOpen && (
+              <div className="absolute right-0 mt-2 w-72 bg-white border border-[#E2E6E3] rounded-xl shadow-lg p-4 z-50 space-y-3">
+                <h3 className="text-xs font-semibold text-[#14231F]">
+                  Saved filter bookmarks
+                </h3>
+
+                <form onSubmit={handleSaveBookmark} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={bookmarkName}
+                    onChange={(e) => setBookmarkName(e.target.value)}
+                    placeholder="Name current filter view…"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!bookmarkName.trim()}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#1E5B4C] text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </form>
+
+                {bookmarks.length === 0 ? (
+                  <p className="text-[11px] text-[#64726D] py-2">
+                    Apply any filters and save them here for one-click access.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#ECEFED] max-h-48 overflow-y-auto">
+                    {bookmarks.map((bm) => (
+                      <div key={bm.id} className="py-1.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onApplyBookmark(bm);
+                            setBookmarkOpen(false);
+                          }}
+                          className="text-left text-xs font-medium text-[#14231F] hover:text-[#1E5B4C] truncate flex-1 cursor-pointer"
+                        >
+                          {bm.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteBookmark(bm.id)}
+                          aria-label={`Delete bookmark ${bm.name}`}
+                          className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleDensity}
+            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={`Switch to ${density === 'compact' ? 'comfortable' : 'compact'} spacing`}
+          >
+            <Rows3 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline capitalize">{density}</span>
+          </button>
 
           <button
             type="button"
@@ -343,7 +464,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <PenLine className="w-3.5 h-3.5" />
-            Score text
+            Score
           </button>
 
           <button
@@ -374,6 +495,17 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
               >
                 Sentiment: <strong className="capitalize">{filters.sentiment}</strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {filters.rating !== null && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ rating: null })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer font-mono"
+              >
+                Rating: <strong>{filters.rating}★</strong>
                 <X className="w-3 h-3 text-[#64726D]" />
               </button>
             )}
@@ -441,7 +573,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 onClick={() => onUpdateFilters({ keyword: '' })}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
               >
-                Keyword: <strong>{filters.keyword}</strong>
+                Phrase/word: <strong>{filters.keyword}</strong>
                 <X className="w-3 h-3 text-[#64726D]" />
               </button>
             )}

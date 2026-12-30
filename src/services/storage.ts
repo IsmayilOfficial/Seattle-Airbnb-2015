@@ -1,8 +1,11 @@
 import {
+  DensityMode,
   RawReviewRecord,
+  SavedBookmark,
   SavedCustomDataset,
   SentimentThresholds,
   TopicDefinition,
+  WorkspaceBackupPayload,
 } from '../types';
 import { DEFAULT_THRESHOLDS } from './vaderSentiment';
 import { DEFAULT_TOPIC_DEFINITIONS } from './textAnalytics';
@@ -13,6 +16,8 @@ const KEYS = {
   THRESHOLDS: 'seattle_stays_thresholds_v1',
   TOPIC_DEFS: 'seattle_stays_topics_v1',
   CUSTOM_STOPWORDS: 'seattle_stays_stopwords_v1',
+  BOOKMARKS: 'seattle_stays_bookmarks_v1',
+  DENSITY: 'seattle_stays_density_v1',
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -44,10 +49,6 @@ export function saveCustomDatasets(datasets: SavedCustomDataset[]): void {
   safeWrite(KEYS.CUSTOM_DATASETS, datasets);
 }
 
-/**
- * Added reviews are stored keyed by datasetId so additions to Seattle Airbnb
- * or any uploaded CSV persist cleanly across reloads.
- */
 export function loadAddedReviewsByDataset(): Record<string, RawReviewRecord[]> {
   const data = safeRead<Record<string, RawReviewRecord[]>>(KEYS.ADDED_REVIEWS, {});
   return data && typeof data === 'object' ? data : {};
@@ -101,14 +102,67 @@ export function saveCustomStopwords(words: string[]): void {
   safeWrite(KEYS.CUSTOM_STOPWORDS, words);
 }
 
+export function loadBookmarks(): SavedBookmark[] {
+  const data = safeRead<SavedBookmark[]>(KEYS.BOOKMARKS, []);
+  return Array.isArray(data) ? data.filter((b) => b && b.id && b.name && b.filters) : [];
+}
+
+export function saveBookmarks(bookmarks: SavedBookmark[]): void {
+  safeWrite(KEYS.BOOKMARKS, bookmarks);
+}
+
+export function loadDensity(): DensityMode {
+  const val = safeRead<DensityMode>(KEYS.DENSITY, 'comfortable');
+  return val === 'compact' ? 'compact' : 'comfortable';
+}
+
+export function saveDensity(density: DensityMode): void {
+  safeWrite(KEYS.DENSITY, density);
+}
+
+export function buildWorkspaceBackup(
+  state: Omit<WorkspaceBackupPayload, 'version' | 'exportedAt'>
+): WorkspaceBackupPayload {
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    ...state,
+  };
+}
+
+export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
+  const parsed = JSON.parse(jsonText) as Partial<WorkspaceBackupPayload>;
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Backup file must be a valid JSON object.');
+  }
+  return {
+    version: 1,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    thresholds:
+      parsed.thresholds &&
+      typeof parsed.thresholds.positive === 'number' &&
+      typeof parsed.thresholds.negative === 'number'
+        ? parsed.thresholds
+        : DEFAULT_THRESHOLDS,
+    topicDefinitions:
+      Array.isArray(parsed.topicDefinitions) && parsed.topicDefinitions.length > 0
+        ? parsed.topicDefinitions
+        : DEFAULT_TOPIC_DEFINITIONS,
+    customStopwords: Array.isArray(parsed.customStopwords) ? parsed.customStopwords : [],
+    customDatasets: Array.isArray(parsed.customDatasets) ? parsed.customDatasets : [],
+    addedReviewsByDataset:
+      parsed.addedReviewsByDataset && typeof parsed.addedReviewsByDataset === 'object'
+        ? parsed.addedReviewsByDataset
+        : {},
+    bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
+    density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+  };
+}
+
 export function clearAllLocalData(): void {
   try {
     if (typeof window === 'undefined') return;
-    window.localStorage.removeItem(KEYS.CUSTOM_DATASETS);
-    window.localStorage.removeItem(KEYS.ADDED_REVIEWS);
-    window.localStorage.removeItem(KEYS.THRESHOLDS);
-    window.localStorage.removeItem(KEYS.TOPIC_DEFS);
-    window.localStorage.removeItem(KEYS.CUSTOM_STOPWORDS);
+    Object.values(KEYS).forEach((k) => window.localStorage.removeItem(k));
   } catch {
     // ignore
   }

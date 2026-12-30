@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Printer, Download } from 'lucide-react';
 import {
+  HistogramBin,
   ListingMetrics,
   MismatchReview,
   NeighborhoodMetrics,
@@ -15,6 +16,7 @@ interface PrintReportModalProps {
   datasetLabel: string;
   thresholds: SentimentThresholds;
   overview: SentimentOverview;
+  histogramBins: HistogramBin[];
   topics: TopicInsight[];
   listings: ListingMetrics[];
   neighborhoods: NeighborhoodMetrics[];
@@ -27,6 +29,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
   datasetLabel,
   thresholds,
   overview,
+  histogramBins,
   topics,
   listings,
   neighborhoods,
@@ -41,6 +44,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
   });
 
   const formatSigned = (n: number) => (n > 0 ? `+${n.toFixed(3)}` : n.toFixed(3));
+  const maxBin = Math.max(...histogramBins.map((b) => b.count), 1);
 
   const handleDownloadSummaryText = () => {
     const lines = [
@@ -95,7 +99,7 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
               Executive summary report
             </h2>
             <p className="text-xs text-[#64726D]">
-              Optimized for clean PDF export or printing.
+              Includes inline vector charts optimized for clean PDF export or printing.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -171,16 +175,110 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
             </div>
           </div>
 
-          {/* Topic table */}
+          {/* Inline Vector Charts (Print-safe SVG) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Inline SVG Score Histogram */}
+            <div className="border border-[#E2E6E3] rounded-lg p-4 space-y-2">
+              <h3 className="text-xs font-semibold text-[#14231F]">
+                Score distribution (−1.0 to +1.0)
+              </h3>
+              <svg viewBox="0 0 320 115" className="w-full h-auto" role="img" aria-label="Score distribution histogram">
+                <line x1="8" y1="90" x2="312" y2="90" stroke="#CBD3CE" strokeWidth="1" />
+                {histogramBins.map((bin, i) => {
+                  const barW = 24;
+                  const gap = 6;
+                  const x = 12 + i * (barW + gap);
+                  const h = Math.round((bin.count / maxBin) * 72);
+                  const y = 90 - h;
+                  const fill =
+                    bin.sentiment === 'positive'
+                      ? '#15803D'
+                      : bin.sentiment === 'negative'
+                      ? '#BE123C'
+                      : '#D97706';
+                  return (
+                    <g key={bin.id}>
+                      <rect x={x} y={y} width={barW} height={h} rx="2" fill={fill} opacity="0.9" />
+                      {bin.count > 0 && (
+                        <text
+                          x={x + barW / 2}
+                          y={Math.max(12, y - 3)}
+                          textAnchor="middle"
+                          fontSize="8"
+                          fontFamily="JetBrains Mono"
+                          fill="#475550"
+                        >
+                          {bin.count}
+                        </text>
+                      )}
+                      {i % 2 === 0 && (
+                        <text
+                          x={x + barW / 2}
+                          y="105"
+                          textAnchor="middle"
+                          fontSize="7.5"
+                          fontFamily="JetBrains Mono"
+                          fill="#64726D"
+                        >
+                          {bin.shortLabel}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Inline SVG Sentiment Split + Legend */}
+            <div className="border border-[#E2E6E3] rounded-lg p-4 flex flex-col justify-between space-y-3">
+              <h3 className="text-xs font-semibold text-[#14231F]">
+                Sentiment split breakdown
+              </h3>
+              <svg viewBox="0 0 320 36" className="w-full h-auto" role="img" aria-label="Sentiment split stacked bar">
+                <rect x="0" y="6" width={Math.max(0, (overview.positivePct / 100) * 320)} height="24" rx="2" fill="#15803D" />
+                <rect
+                  x={(overview.positivePct / 100) * 320}
+                  y="6"
+                  width={Math.max(0, (overview.neutralPct / 100) * 320)}
+                  height="24"
+                  fill="#D97706"
+                />
+                <rect
+                  x={((overview.positivePct + overview.neutralPct) / 100) * 320}
+                  y="6"
+                  width={Math.max(0, (overview.negativePct / 100) * 320)}
+                  height="24"
+                  rx="2"
+                  fill="#BE123C"
+                />
+              </svg>
+              <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                <div>
+                  <span className="text-[#15803D] font-semibold">{overview.positivePct}%</span>
+                  <p className="text-[11px] font-sans text-[#64726D]">{overview.positiveCount} positive</p>
+                </div>
+                <div>
+                  <span className="text-[#B45309] font-semibold">{overview.neutralPct}%</span>
+                  <p className="text-[11px] font-sans text-[#64726D]">{overview.neutralCount} neutral</p>
+                </div>
+                <div>
+                  <span className="text-[#BE123C] font-semibold">{overview.negativePct}%</span>
+                  <p className="text-[11px] font-sans text-[#64726D]">{overview.negativeCount} negative</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Topic table with inline SVG mini bars */}
           <section className="space-y-2.5">
             <h3 className="font-display text-lg font-semibold">Topic performance</h3>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[#E2E6E3] text-[#64726D]">
                   <th className="py-2 pr-3 font-medium">Topic</th>
+                  <th className="py-2 px-3 font-medium w-40">Sentiment balance</th>
                   <th className="py-2 px-3 text-right font-medium">Mentions</th>
                   <th className="py-2 px-3 text-right font-medium">Positive</th>
-                  <th className="py-2 px-3 text-right font-medium">Negative</th>
                   <th className="py-2 pl-3 text-right font-medium">Mean score</th>
                 </tr>
               </thead>
@@ -188,14 +286,19 @@ export const PrintReportModal: React.FC<PrintReportModalProps> = ({
                 {topics.map((t) => (
                   <tr key={t.key}>
                     <td className="py-2 pr-3 font-medium">{t.label}</td>
+                    <td className="py-2 px-3">
+                      <svg viewBox="0 0 120 10" className="w-28 h-2.5">
+                        <rect x="0" y="0" width="120" height="10" rx="2" fill="#ECEFED" />
+                        <rect x="0" y="0" width={(t.positivePct / 100) * 120} height="10" fill="#15803D" />
+                        <rect x={(t.positivePct / 100) * 120} y="0" width={(t.neutralPct / 100) * 120} height="10" fill="#D97706" />
+                        <rect x={((t.positivePct + t.neutralPct) / 100) * 120} y="0" width={(t.negativePct / 100) * 120} height="10" fill="#BE123C" />
+                      </svg>
+                    </td>
                     <td className="py-2 px-3 text-right font-mono">
                       {t.mentionCount} ({t.mentionPct}%)
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-[#15803D]">
                       {t.positivePct}%
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono text-[#BE123C]">
-                      {t.negativePct}%
                     </td>
                     <td className="py-2 pl-3 text-right font-mono font-semibold">
                       {t.mentionCount > 0 ? formatSigned(t.avgCompound) : '—'}
