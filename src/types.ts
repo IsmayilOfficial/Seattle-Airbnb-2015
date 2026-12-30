@@ -226,6 +226,76 @@ export interface ListingScorecard {
 
 export type DensityMode = 'comfortable' | 'compact';
 
+export interface DriverLiftItem {
+  id: string;
+  label: string;
+  kind: 'topic' | 'term';
+  countWith: number;
+  countWithout: number;
+  avgWith: number;
+  avgWithout: number;
+  lift: number;
+}
+
+export interface SummaryStats {
+  count: number;
+  mean: number;
+  median: number;
+  q1: number;
+  q3: number;
+  iqr: number;
+  stdDev: number;
+  skewness: number;
+  min: number;
+  max: number;
+  avgWordCount: number;
+  ratingCorrelation: number | null; // Pearson r between rating & compound
+  ratedCount: number;
+}
+
+export interface PeriodBucketMetric {
+  label: string;
+  count: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  negativePct: number;
+}
+
+export interface PeriodComparisonResult {
+  hasDates: boolean;
+  splitLabel: string;
+  firstHalf: PeriodBucketMetric & { rangeLabel: string };
+  secondHalf: PeriodBucketMetric & { rangeLabel: string };
+  compoundDelta: number;
+  ratingDelta: number | null;
+  volumeDeltaPct: number;
+}
+
+export interface DataHealthIssue {
+  id: string;
+  label: string;
+  count: number;
+  severity: 'ok' | 'info' | 'warning';
+  description: string;
+  sampleIds: Array<string | number>;
+}
+
+export interface OverviewSectionVisibility {
+  metrics: boolean;
+  distribution: boolean;
+  mapAndRatings: boolean;
+  trends: boolean;
+  seasonality: boolean;
+  driverLiftAndStats: boolean;
+  periodCompare: boolean;
+  valueAndMismatches: boolean;
+  breakdowns: boolean;
+  topics: boolean;
+  listingsAndKeywords: boolean;
+  healthAudit: boolean;
+}
+
 export interface ActiveFilters {
   sentiment: SentimentCategory | 'all';
   listingId: string;
@@ -233,6 +303,8 @@ export interface ActiveFilters {
   topic: TopicKey | '';
   keyword: string;
   month: string;
+  dateFrom: string;
+  dateTo: string;
   rating: number | null;
   mismatchOnly: boolean;
   scoreRange: ScoreRangeFilter | null;
@@ -256,5 +328,7 @@ export interface WorkspaceBackupPayload {
   addedReviewsByDataset: Record<string, RawReviewRecord[]>;
   bookmarks: SavedBookmark[];
   density: DensityMode;
+  overviewSections?: OverviewSectionVisibility;
 }
+
 

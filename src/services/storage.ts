@@ -1,5 +1,6 @@
 import {
   DensityMode,
+  OverviewSectionVisibility,
   RawReviewRecord,
   SavedBookmark,
   SavedCustomDataset,
@@ -18,6 +19,22 @@ const KEYS = {
   CUSTOM_STOPWORDS: 'seattle_stays_stopwords_v1',
   BOOKMARKS: 'seattle_stays_bookmarks_v1',
   DENSITY: 'seattle_stays_density_v1',
+  OVERVIEW_SECTIONS: 'seattle_stays_overview_sections_v1',
+};
+
+export const DEFAULT_OVERVIEW_SECTIONS: OverviewSectionVisibility = {
+  metrics: true,
+  distribution: true,
+  mapAndRatings: true,
+  trends: true,
+  seasonality: true,
+  driverLiftAndStats: true,
+  periodCompare: true,
+  valueAndMismatches: true,
+  breakdowns: true,
+  topics: true,
+  listingsAndKeywords: true,
+  healthAudit: true,
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -156,7 +173,22 @@ export function parseWorkspaceBackup(jsonText: string): WorkspaceBackupPayload {
         : {},
     bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
     density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+    overviewSections:
+      parsed.overviewSections && typeof parsed.overviewSections === 'object'
+        ? { ...DEFAULT_OVERVIEW_SECTIONS, ...parsed.overviewSections }
+        : DEFAULT_OVERVIEW_SECTIONS,
   };
+}
+
+export function loadOverviewSections(): OverviewSectionVisibility {
+  const data = safeRead<Partial<OverviewSectionVisibility> | null>(KEYS.OVERVIEW_SECTIONS, null);
+  return data && typeof data === 'object'
+    ? { ...DEFAULT_OVERVIEW_SECTIONS, ...data }
+    : DEFAULT_OVERVIEW_SECTIONS;
+}
+
+export function saveOverviewSections(sections: OverviewSectionVisibility): void {
+  safeWrite(KEYS.OVERVIEW_SECTIONS, sections);
 }
 
 export function clearAllLocalData(): void {

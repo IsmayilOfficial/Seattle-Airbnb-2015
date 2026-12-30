@@ -11,6 +11,8 @@ import {
   Search,
   Bookmark,
   Rows3,
+  Share2,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   ActiveFilters,
@@ -35,6 +37,9 @@ interface WorkspaceBarProps {
   onOpenSandbox: () => void;
   onOpenReport: () => void;
   onOpenCommand: () => void;
+  onOpenCustomizeOverview: () => void;
+  onShareView: () => void;
+  shareCopied: boolean;
   density: DensityMode;
   onToggleDensity: () => void;
   bookmarks: SavedBookmark[];
@@ -63,6 +68,9 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   onOpenSandbox,
   onOpenReport,
   onOpenCommand,
+  onOpenCustomizeOverview,
+  onShareView,
+  shareCopied,
   density,
   onToggleDensity,
   bookmarks,
@@ -107,6 +115,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
     Boolean(filters.topic) ||
     Boolean(filters.keyword) ||
     Boolean(filters.month) ||
+    Boolean(filters.dateFrom) ||
+    Boolean(filters.dateTo) ||
     filters.rating !== null ||
     filters.mismatchOnly ||
     Boolean(filters.scoreRange) ||
@@ -460,6 +470,35 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
 
           <button
             type="button"
+            onClick={onOpenCustomizeOverview}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Show or hide Overview sections"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Layout</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onShareView}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] text-[#475550] hover:text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Copy shareable link with active filters & tab"
+          >
+            {shareCopied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                <span className="text-[#15803D]">Copied</span>
+              </>
+            ) : (
+              <>
+                <Share2 className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Share</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenSandbox}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -517,6 +556,17 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer font-mono"
               >
                 Month: <strong>{filters.month}</strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {(filters.dateFrom || filters.dateTo) && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ dateFrom: '', dateTo: '' })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer font-mono"
+              >
+                Dates: <strong>{filters.dateFrom || 'Start'} → {filters.dateTo || 'End'}</strong>
                 <X className="w-3 h-3 text-[#64726D]" />
               </button>
             )}

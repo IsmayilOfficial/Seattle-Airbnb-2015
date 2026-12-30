@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   ActiveFilters,
   DensityMode,
+  DataHealthIssue,
+  DriverLiftItem,
   ListingMeta,
+  OverviewSectionVisibility,
   RawReviewRecord,
   ReviewRecord,
   SavedBookmark,
@@ -22,15 +25,20 @@ import { BUNDLED_REVIEWS } from './data/processedReviews';
 import {
   applyThresholds,
   buildListingScorecard,
+  computeDatasetHealthAudit,
+  computeDriverLift,
   computeHistogramBins,
   computeHostMetrics,
   computeListingMetrics,
   computeMonthlyTrends,
   computeNeighborhoodMetrics,
+  computePeriodComparison,
   computeRatingDistribution,
   computeRatingMismatches,
   computeRoomTypeMetrics,
+  computeSeasonalAndWeekdayMetrics,
   computeSentimentOverview,
+  computeSummaryStats,
   computeTopicInsights,
   DEFAULT_TOPIC_DEFINITIONS,
   enrichRawReviews,
@@ -38,11 +46,13 @@ import {
 import {
   buildWorkspaceBackup,
   clearAllLocalData,
+  DEFAULT_OVERVIEW_SECTIONS,
   loadAddedReviewsByDataset,
   loadBookmarks,
   loadCustomDatasets,
   loadCustomStopwords,
   loadDensity,
+  loadOverviewSections,
   loadThresholds,
   loadTopicDefinitions,
   saveAddedReviewsByDataset,
@@ -50,6 +60,7 @@ import {
   saveCustomDatasets,
   saveCustomStopwords,
   saveDensity,
+  saveOverviewSections,
   saveThresholds,
   saveTopicDefinitions,
 } from './services/storage';
@@ -77,6 +88,15 @@ import { TopicManagerModal } from './components/TopicManagerModal';
 import { PrintReportModal } from './components/PrintReportModal';
 import { CommandPalette } from './components/CommandPalette';
 import { BackupModal } from './components/BackupModal';
+import { DriverLiftChart } from './components/DriverLiftChart';
+import { StatsSummaryPanel } from './components/StatsSummaryPanel';
+import { SeasonalityChart } from './components/SeasonalityChart';
+import { PeriodComparison } from './components/PeriodComparison';
+import { DataHealthPanel } from './components/DataHealthPanel';
+import { OverviewConfigModal } from './components/OverviewConfigModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+
+const VALID_TABS: TabKey[] = ['overview', 'listings', 'compare', 'keywords', 'reviews'];
 
 const EMPTY_FILTERS: ActiveFilters = {
   sentiment: 'all',
@@ -85,11 +105,52 @@ const EMPTY_FILTERS: ActiveFilters = {
   topic: '',
   keyword: '',
   month: '',
+  dateFrom: '',
+  dateTo: '',
   rating: null,
   mismatchOnly: false,
   scoreRange: null,
   search: '',
 };
+
+function readInitialUrlState(): {
+  tab: TabKey;
+  datasetId: string;
+  filters: ActiveFilters;
+} {
+  if (typeof window === 'undefined') {
+    return { tab: 'overview', datasetId: 'seattle_airbnb', filters: EMPTY_FILTERS };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawTab = params.get('tab') as TabKey | null;
+  const tab: TabKey = rawTab && VALID_TABS.includes(rawTab) ? rawTab : 'overview';
+  const datasetId = params.get('ds') || 'seattle_airbnb';
+  const rawSent = params.get('sent');
+  const sentiment: SentimentCategory | 'all' =
+    rawSent === 'positive' || rawSent === 'neutral' || rawSent === 'negative' ? rawSent : 'all';
+  const rawRating = params.get('rating');
+  const parsedRating =
+    rawRating && /^[1-5]$/.test(rawRating) ? Number(rawRating) : null;
+
+  return {
+    tab,
+    datasetId,
+    filters: {
+      ...EMPTY_FILTERS,
+      sentiment,
+      listingId: params.get('listing') || '',
+      neighborhood: params.get('hood') || '',
+      topic: params.get('topic') || '',
+      keyword: params.get('kw') || '',
+      month: params.get('month') || '',
+      dateFrom: params.get('from') || '',
+      dateTo: params.get('to') || '',
+      rating: parsedRating,
+      mismatchOnly: params.get('mismatch') === '1',
+      search: params.get('q') || '',
+    },
+  };
+}
 
 function matchesKeyword(comment: string, keyword: string): boolean {
   const escaped = keyword.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -99,8 +160,9 @@ function matchesKeyword(comment: string, keyword: string): boolean {
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
-  const [activeDatasetId, setActiveDatasetId] = useState<string>('seattle_airbnb');
+  const initialUrl = useMemo(() => readInitialUrlState(), []);
+  const [activeTab, setActiveTab] = useState<TabKey>(initialUrl.tab);
+  const [activeDatasetId, setActiveDatasetId] = useState<string>(initialUrl.datasetId);
 
   // Persisted local preferences & user data
   const [thresholds, setThresholds] = useState<SentimentThresholds>(() => loadThresholds());
@@ -116,9 +178,13 @@ export function App() {
   >(() => loadAddedReviewsByDataset());
   const [bookmarks, setBookmarks] = useState<SavedBookmark[]>(() => loadBookmarks());
   const [density, setDensity] = useState<DensityMode>(() => loadDensity());
+  const [overviewSections, setOverviewSections] = useState<OverviewSectionVisibility>(() =>
+    loadOverviewSections()
+  );
 
   // Cross-filtering state
-  const [filters, setFilters] = useState<ActiveFilters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<ActiveFilters>(initialUrl.filters);
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Multi-item comparison state (supports 2 to 4 listings or neighborhoods)
   const [compareMode, setCompareMode] = useState<'listings' | 'neighborhoods'>('listings');
@@ -134,6 +200,8 @@ export function App() {
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [isOverviewConfigOpen, setIsOverviewConfigOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [scorecardListingId, setScorecardListingId] = useState<string | null>(null);
 
   // Persist updates to localStorage
@@ -165,12 +233,103 @@ export function App() {
     saveDensity(density);
   }, [density]);
 
-  // Global Cmd/Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    saveOverviewSections(overviewSections);
+  }, [overviewSections]);
+
+  // Sync URL query params gently with active view & filters
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams();
+    if (activeTab !== 'overview') params.set('tab', activeTab);
+    if (activeDatasetId !== 'seattle_airbnb') params.set('ds', activeDatasetId);
+    if (filters.sentiment !== 'all') params.set('sent', filters.sentiment);
+    if (filters.neighborhood) params.set('hood', filters.neighborhood);
+    if (filters.listingId) params.set('listing', filters.listingId);
+    if (filters.topic) params.set('topic', filters.topic);
+    if (filters.keyword) params.set('kw', filters.keyword);
+    if (filters.month) params.set('month', filters.month);
+    if (filters.dateFrom) params.set('from', filters.dateFrom);
+    if (filters.dateTo) params.set('to', filters.dateTo);
+    if (filters.rating !== null) params.set('rating', String(filters.rating));
+    if (filters.mismatchOnly) params.set('mismatch', '1');
+    if (filters.search.trim()) params.set('q', filters.search.trim());
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    try {
+      window.history.replaceState(null, '', nextUrl);
+    } catch {
+      // Ignore in restricted iframe contexts
+    }
+  }, [activeTab, activeDatasetId, filters]);
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setIsCommandOpen(false);
+        setIsSandboxOpen(false);
+        setIsImporterOpen(false);
+        setIsTopicModalOpen(false);
+        setIsReportOpen(false);
+        setIsBackupOpen(false);
+        setIsOverviewConfigOpen(false);
+        setIsShortcutsOpen(false);
+        setScorecardListingId(null);
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      switch (e.key) {
+        case '1':
+          setActiveTab('overview');
+          break;
+        case '2':
+          setActiveTab('listings');
+          break;
+        case '3':
+          setActiveTab('compare');
+          break;
+        case '4':
+          setActiveTab('keywords');
+          break;
+        case '5':
+          setActiveTab('reviews');
+          break;
+        case 's':
+        case 'S':
+          setIsSandboxOpen((prev) => !prev);
+          break;
+        case 'r':
+        case 'R':
+          setIsReportOpen((prev) => !prev);
+          break;
+        case 'i':
+        case 'I':
+          setIsImporterOpen((prev) => !prev);
+          break;
+        case '?':
+          setIsShortcutsOpen((prev) => !prev);
+          break;
+        default:
+          break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -302,6 +461,14 @@ export function App() {
       if (filters.month && !(r.date ?? '').startsWith(filters.month)) {
         return false;
       }
+      if (filters.dateFrom) {
+        const d = (r.date ?? '').slice(0, 10);
+        if (!d || d < filters.dateFrom) return false;
+      }
+      if (filters.dateTo) {
+        const d = (r.date ?? '').slice(0, 10);
+        if (!d || d > filters.dateTo) return false;
+      }
       if (filters.mismatchOnly && !mismatchIdSet.has(r.id)) {
         return false;
       }
@@ -395,6 +562,31 @@ export function App() {
   const filteredMismatches = useMemo(
     () => computeRatingMismatches(filteredReviews, thresholds),
     [filteredReviews, thresholds]
+  );
+
+  const driverLift = useMemo(
+    () => computeDriverLift(filteredReviews, topicDefinitions, customStopwords),
+    [filteredReviews, topicDefinitions, customStopwords]
+  );
+
+  const summaryStats = useMemo(
+    () => computeSummaryStats(filteredReviews),
+    [filteredReviews]
+  );
+
+  const seasonalData = useMemo(
+    () => computeSeasonalAndWeekdayMetrics(filteredReviews, thresholds),
+    [filteredReviews, thresholds]
+  );
+
+  const periodComparison = useMemo(
+    () => computePeriodComparison(filteredReviews, thresholds),
+    [filteredReviews, thresholds]
+  );
+
+  const healthIssues = useMemo(
+    () => computeDatasetHealthAudit(filteredReviews),
+    [filteredReviews]
   );
 
   const activeScorecard = useMemo(() => {
@@ -592,6 +784,7 @@ export function App() {
     setCustomStopwords([]);
     setBookmarks([]);
     setDensity('comfortable');
+    setOverviewSections(DEFAULT_OVERVIEW_SECTIONS);
     setActiveDatasetId('seattle_airbnb');
     setFilters(EMPTY_FILTERS);
   }, []);
@@ -606,8 +799,18 @@ export function App() {
         addedReviewsByDataset,
         bookmarks,
         density,
+        overviewSections,
       }),
-    [thresholds, topicDefinitions, customStopwords, customDatasets, addedReviewsByDataset, bookmarks, density]
+    [
+      thresholds,
+      topicDefinitions,
+      customStopwords,
+      customDatasets,
+      addedReviewsByDataset,
+      bookmarks,
+      density,
+      overviewSections,
+    ]
   );
 
   const handleRestoreBackup = useCallback((payload: WorkspaceBackupPayload) => {
@@ -618,7 +821,43 @@ export function App() {
     setAddedReviewsByDataset(payload.addedReviewsByDataset);
     setBookmarks(payload.bookmarks);
     setDensity(payload.density);
+    if (payload.overviewSections) {
+      setOverviewSections({ ...DEFAULT_OVERVIEW_SECTIONS, ...payload.overviewSections });
+    }
     setFilters(EMPTY_FILTERS);
+  }, []);
+
+  const handleShareView = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setShareCopied(true);
+    window.setTimeout(() => setShareCopied(false), 2000);
+  }, []);
+
+  const handleSelectDriver = useCallback((driver: DriverLiftItem) => {
+    if (driver.kind === 'topic') {
+      setFilters((prev) => ({ ...prev, topic: driver.id }));
+    } else {
+      setFilters((prev) => ({ ...prev, keyword: driver.id }));
+    }
+    setActiveTab('reviews');
+  }, []);
+
+  const handleInspectHealthIssue = useCallback((issue: DataHealthIssue) => {
+    if (issue.id === 'extreme_outliers') {
+      setFilters((prev) => ({
+        ...prev,
+        scoreRange: { id: 'extreme-pos', label: '0.85 to 1.00', min: 0.85, max: 1 },
+      }));
+      setActiveTab('reviews');
+      return;
+    }
+    if (issue.id === 'duplicates' || issue.id === 'short_reviews') {
+      setActiveTab('reviews');
+    }
   }, []);
 
   const handleCompareListing = useCallback((listingId: string) => {
@@ -715,6 +954,9 @@ export function App() {
           onOpenSandbox={() => setIsSandboxOpen(true)}
           onOpenReport={() => setIsReportOpen(true)}
           onOpenCommand={() => setIsCommandOpen(true)}
+          onOpenCustomizeOverview={() => setIsOverviewConfigOpen(true)}
+          onShareView={handleShareView}
+          shareCopied={shareCopied}
           density={density}
           onToggleDensity={() =>
             setDensity((prev) => (prev === 'comfortable' ? 'compact' : 'comfortable'))
@@ -753,135 +995,191 @@ export function App() {
               </div>
             </div>
 
-            <OverviewMetrics
-              overview={overview}
-              thresholds={thresholds}
-              datasetLabel={datasetLabel}
-            />
-
-            <ChartsRow
-              overview={overview}
-              histogramBins={histogramBins}
-              thresholds={thresholds}
-              activeSentiment={filters.sentiment}
-              onSelectSentiment={handleSelectSentiment}
-              activeScoreRange={filters.scoreRange}
-              onSelectScoreRange={(scoreRange) => handleUpdateFilters({ scoreRange })}
-              activeListingId={filters.listingId}
-              onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-              listings={allListings}
-            />
-
-            {/* Interactive Seattle Map + Star Rating Distribution */}
-            {activeDatasetId === 'seattle_airbnb' ? (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                <div className="lg:col-span-7 flex flex-col">
-                  <SeattleMap
-                    neighborhoods={allNeighborhoods}
-                    thresholds={thresholds}
-                    activeNeighborhood={filters.neighborhood}
-                    onSelectNeighborhood={(neighborhood) =>
-                      handleUpdateFilters({ neighborhood })
-                    }
-                  />
-                </div>
-                <div className="lg:col-span-5 flex flex-col">
-                  <RatingDistributionChart
-                    points={ratingDistribution}
-                    thresholds={thresholds}
-                    activeRating={filters.rating}
-                    onSelectRating={(rating) => handleUpdateFilters({ rating })}
-                  />
-                </div>
-              </div>
-            ) : (
-              <RatingDistributionChart
-                points={ratingDistribution}
+            {overviewSections.metrics && (
+              <OverviewMetrics
+                overview={overview}
                 thresholds={thresholds}
-                activeRating={filters.rating}
-                onSelectRating={(rating) => handleUpdateFilters({ rating })}
+                datasetLabel={datasetLabel}
               />
             )}
 
-            <TrendChart
-              points={monthlyTrends}
-              thresholds={thresholds}
-              activeMonth={filters.month}
-              onSelectMonth={(month) => handleUpdateFilters({ month })}
-            />
+            {overviewSections.distribution && (
+              <ChartsRow
+                overview={overview}
+                histogramBins={histogramBins}
+                thresholds={thresholds}
+                activeSentiment={filters.sentiment}
+                onSelectSentiment={handleSelectSentiment}
+                activeScoreRange={filters.scoreRange}
+                onSelectScoreRange={(scoreRange) => handleUpdateFilters({ scoreRange })}
+                activeListingId={filters.listingId}
+                onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                listings={allListings}
+              />
+            )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              <div className="lg:col-span-7 flex flex-col">
-                <ValueScatterChart
-                  listings={allListings}
+            {/* Interactive Seattle Map + Star Rating Distribution */}
+            {overviewSections.mapAndRatings &&
+              (activeDatasetId === 'seattle_airbnb' ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                  <div className="lg:col-span-7 flex flex-col">
+                    <SeattleMap
+                      neighborhoods={allNeighborhoods}
+                      thresholds={thresholds}
+                      activeNeighborhood={filters.neighborhood}
+                      onSelectNeighborhood={(neighborhood) =>
+                        handleUpdateFilters({ neighborhood })
+                      }
+                    />
+                  </div>
+                  <div className="lg:col-span-5 flex flex-col">
+                    <RatingDistributionChart
+                      points={ratingDistribution}
+                      thresholds={thresholds}
+                      activeRating={filters.rating}
+                      onSelectRating={(rating) => handleUpdateFilters({ rating })}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <RatingDistributionChart
+                  points={ratingDistribution}
                   thresholds={thresholds}
-                  activeListingId={filters.listingId}
-                  onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                  activeRating={filters.rating}
+                  onSelectRating={(rating) => handleUpdateFilters({ rating })}
                 />
-              </div>
-              <div className="lg:col-span-5 flex flex-col">
-                <MismatchDetector
-                  mismatches={filters.mismatchOnly ? allMismatches : filteredMismatches}
-                  listingTitleMap={listingTitleMap}
-                  activeMismatchOnly={filters.mismatchOnly}
-                  onToggleMismatchFilter={() =>
-                    handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
-                  }
-                  onSelectReviewListing={handleFilterListingReviews}
-                />
-              </div>
-            </div>
+              ))}
 
-            <BreakdownCharts
-              roomTypes={roomTypeMetrics}
-              hosts={hostMetrics}
-              thresholds={thresholds}
-              onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-            />
+            {overviewSections.trends && (
+              <TrendChart
+                points={monthlyTrends}
+                thresholds={thresholds}
+                activeMonth={filters.month}
+                onSelectMonth={(month) => handleUpdateFilters({ month })}
+              />
+            )}
 
-            <TopicInsights
-              topics={topicInsights}
-              thresholds={thresholds}
-              activeTopic={filters.topic}
-              onSelectTopic={handleSelectTopic}
-              onEditTopics={() => setIsTopicModalOpen(true)}
-            />
+            {overviewSections.periodCompare && (
+              <PeriodComparison
+                comparison={periodComparison}
+                dateFrom={filters.dateFrom}
+                dateTo={filters.dateTo}
+                onChangeDateRange={(dateFrom, dateTo) =>
+                  handleUpdateFilters({ dateFrom, dateTo })
+                }
+              />
+            )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7">
-                <TopListings
-                  listings={allListings}
-                  neighborhoodsRollup={allNeighborhoods}
-                  thresholds={thresholds}
-                  activeListingId={filters.listingId}
-                  activeNeighborhood={filters.neighborhood}
-                  density={density}
-                  onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
-                  onSelectNeighborhood={(neighborhood) =>
-                    handleUpdateFilters({ neighborhood })
-                  }
-                  onCompareListing={handleCompareListing}
-                  onCompareNeighborhood={handleCompareNeighborhood}
-                  onOpenScorecard={(id) => setScorecardListingId(id)}
-                  compact
-                  onViewAll={() => setActiveTab('listings')}
-                />
+            {overviewSections.driverLiftAndStats && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <DriverLiftChart
+                    drivers={driverLift}
+                    onSelectDriver={handleSelectDriver}
+                  />
+                </div>
+                <div className="lg:col-span-5 flex flex-col">
+                  <StatsSummaryPanel stats={summaryStats} />
+                </div>
               </div>
-              <div className="lg:col-span-5">
-                <WordCloudVisualizer
-                  reviews={filteredReviews}
-                  thresholds={thresholds}
-                  activeKeyword={filters.keyword}
-                  onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
-                  customStopwords={customStopwords}
-                  onAddStopword={handleAddStopword}
-                  onRemoveStopword={handleRemoveStopword}
-                  onResetStopwords={handleResetStopwords}
-                  compact
-                  onViewAll={() => setActiveTab('keywords')}
-                />
+            )}
+
+            {overviewSections.seasonality && (
+              <SeasonalityChart
+                seasons={seasonalData.seasons}
+                weekdays={seasonalData.weekdays}
+                thresholds={thresholds}
+              />
+            )}
+
+            {overviewSections.valueAndMismatches && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <ValueScatterChart
+                    listings={allListings}
+                    thresholds={thresholds}
+                    activeListingId={filters.listingId}
+                    onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                  />
+                </div>
+                <div className="lg:col-span-5 flex flex-col">
+                  <MismatchDetector
+                    mismatches={filters.mismatchOnly ? allMismatches : filteredMismatches}
+                    listingTitleMap={listingTitleMap}
+                    activeMismatchOnly={filters.mismatchOnly}
+                    onToggleMismatchFilter={() =>
+                      handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
+                    }
+                    onSelectReviewListing={handleFilterListingReviews}
+                  />
+                </div>
               </div>
-            </div>
+            )}
+
+            {overviewSections.breakdowns && (
+              <BreakdownCharts
+                roomTypes={roomTypeMetrics}
+                hosts={hostMetrics}
+                thresholds={thresholds}
+                onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+              />
+            )}
+
+            {overviewSections.topics && (
+              <TopicInsights
+                topics={topicInsights}
+                thresholds={thresholds}
+                activeTopic={filters.topic}
+                onSelectTopic={handleSelectTopic}
+                onEditTopics={() => setIsTopicModalOpen(true)}
+              />
+            )}
+
+            {overviewSections.listingsAndKeywords && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="lg:col-span-7">
+                  <TopListings
+                    listings={allListings}
+                    neighborhoodsRollup={allNeighborhoods}
+                    thresholds={thresholds}
+                    activeListingId={filters.listingId}
+                    activeNeighborhood={filters.neighborhood}
+                    density={density}
+                    onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                    onSelectNeighborhood={(neighborhood) =>
+                      handleUpdateFilters({ neighborhood })
+                    }
+                    onCompareListing={handleCompareListing}
+                    onCompareNeighborhood={handleCompareNeighborhood}
+                    onOpenScorecard={(id) => setScorecardListingId(id)}
+                    compact
+                    onViewAll={() => setActiveTab('listings')}
+                  />
+                </div>
+                <div className="lg:col-span-5">
+                  <WordCloudVisualizer
+                    reviews={filteredReviews}
+                    thresholds={thresholds}
+                    activeKeyword={filters.keyword}
+                    onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
+                    customStopwords={customStopwords}
+                    onAddStopword={handleAddStopword}
+                    onRemoveStopword={handleRemoveStopword}
+                    onResetStopwords={handleResetStopwords}
+                    compact
+                    onViewAll={() => setActiveTab('keywords')}
+                  />
+                </div>
+              </div>
+            )}
+
+            {overviewSections.healthAudit && (
+              <DataHealthPanel
+                issues={healthIssues}
+                totalReviews={filteredReviews.length}
+                onInspectIssue={handleInspectHealthIssue}
+              />
+            )}
           </div>
         )}
 
@@ -963,6 +1261,14 @@ export function App() {
           <div className="flex items-center gap-3">
             <button
               type="button"
+              onClick={() => setIsShortcutsOpen(true)}
+              className="text-[#475550] hover:text-[#1E5B4C] hover:underline font-medium cursor-pointer"
+            >
+              Shortcuts (?)
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
               onClick={() => setIsBackupOpen(true)}
               className="text-[#1E5B4C] hover:underline font-medium cursor-pointer"
             >
@@ -1042,6 +1348,9 @@ export function App() {
         onOpenReport={() => setIsReportOpen(true)}
         onOpenBackup={() => setIsBackupOpen(true)}
         onOpenTopics={() => setIsTopicModalOpen(true)}
+        onOpenCustomizeOverview={() => setIsOverviewConfigOpen(true)}
+        onShareView={handleShareView}
+        onOpenShortcuts={() => setIsShortcutsOpen(true)}
       />
 
       <BackupModal
@@ -1056,6 +1365,18 @@ export function App() {
           customStopwords: customStopwords.length,
           bookmarks: bookmarks.length,
         }}
+      />
+
+      <OverviewConfigModal
+        isOpen={isOverviewConfigOpen}
+        onClose={() => setIsOverviewConfigOpen(false)}
+        sections={overviewSections}
+        onChangeSections={setOverviewSections}
+      />
+
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
       />
 
       <ListingScorecardModal

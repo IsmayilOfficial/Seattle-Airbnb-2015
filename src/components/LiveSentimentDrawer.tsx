@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, Check } from 'lucide-react';
 import { SentimentThresholds } from '../types';
 import { analyzeSentiment } from '../services/vaderSentiment';
+import { getCachedWordPolarity } from '../services/textAnalytics';
 
 interface LiveSentimentDrawerProps {
   isOpen: boolean;
@@ -48,6 +49,22 @@ export const LiveSentimentDrawer: React.FC<LiveSentimentDrawerProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
 
   const analysis = useMemo(() => analyzeSentiment(text, thresholds), [text, thresholds]);
+
+  const wordBreakdown = useMemo(() => {
+    const matches = text.toLowerCase().match(/[a-z']+/g) ?? [];
+    const seen = new Set<string>();
+    const scored: Array<{ word: string; score: number }> = [];
+    for (const raw of matches) {
+      const clean = raw.replace(/^'+|'+$/g, '');
+      if (clean.length < 2 || seen.has(clean)) continue;
+      seen.add(clean);
+      const score = getCachedWordPolarity(clean);
+      if (Math.abs(score) >= 0.05) {
+        scored.push({ word: clean, score });
+      }
+    }
+    return scored.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)).slice(0, 12);
+  }, [text]);
 
   if (!isOpen) return null;
 
@@ -198,6 +215,63 @@ export const LiveSentimentDrawer: React.FC<LiveSentimentDrawerProps> = ({
                   {analysis.neg.toFixed(3)}
                 </p>
               </div>
+            </div>
+
+            {/* Per-word VADER lexical contributions */}
+            <div className="pt-3 border-t border-[#ECEFED] space-y-2">
+              <div className="flex items-baseline justify-between">
+                <h3 className="text-xs font-semibold text-[#14231F]">
+                  Word score contributions
+                </h3>
+                <span className="text-[11px] font-mono text-[#64726D]">
+                  {wordBreakdown.length} scored term{wordBreakdown.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              {wordBreakdown.length === 0 ? (
+                <p className="text-[11px] text-[#64726D]">
+                  No standalone polarity-bearing words detected yet.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {wordBreakdown.map((item) => {
+                    const isPos = item.score >= 0;
+                    const widthPct = Math.min(100, Math.round(Math.abs(item.score) * 100));
+                    return (
+                      <div key={item.word} className="grid grid-cols-12 items-center gap-2 text-xs">
+                        <span className="col-span-4 font-medium text-[#14231F] truncate">
+                          {item.word}
+                        </span>
+                        <div className="col-span-5 flex items-center h-2">
+                          <div className="w-1/2 flex justify-end pr-px">
+                            {!isPos && (
+                              <div
+                                style={{ width: `${widthPct}%` }}
+                                className="h-1.5 rounded-l bg-[#BE123C]"
+                              />
+                            )}
+                          </div>
+                          <div className="w-px h-2.5 bg-[#CBD3CE] shrink-0" />
+                          <div className="w-1/2 flex justify-start pl-px">
+                            {isPos && (
+                              <div
+                                style={{ width: `${widthPct}%` }}
+                                className="h-1.5 rounded-r bg-[#15803D]"
+                              />
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`col-span-3 text-right font-mono tabular-nums ${
+                            isPos ? 'text-[#15803D]' : 'text-[#BE123C]'
+                          }`}
+                        >
+                          {isPos ? `+${item.score.toFixed(2)}` : item.score.toFixed(2)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

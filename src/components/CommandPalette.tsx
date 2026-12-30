@@ -34,6 +34,9 @@ interface CommandPaletteProps {
   onOpenReport: () => void;
   onOpenBackup: () => void;
   onOpenTopics: () => void;
+  onOpenCustomizeOverview: () => void;
+  onShareView: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
@@ -53,6 +56,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenReport,
   onOpenBackup,
   onOpenTopics,
+  onOpenCustomizeOverview,
+  onShareView,
+  onOpenShortcuts,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -74,6 +80,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'act-report', group: 'Actions', label: 'Open printable summary report', subtitle: 'PDF & inline charts', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenReport },
       { id: 'act-topics', group: 'Actions', label: 'Customize topics & keywords', subtitle: 'Add or edit topic lists', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenTopics },
       { id: 'act-backup', group: 'Actions', label: 'Backup or restore workspace (JSON)', subtitle: 'Export/import local data', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenBackup },
+      { id: 'act-layout', group: 'Actions', label: 'Customize overview layout', subtitle: 'Show or hide dashboard sections', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenCustomizeOverview },
+      { id: 'act-share', group: 'Actions', label: 'Copy shareable view link', subtitle: 'URL synced with active filters & tab', icon: <Zap className="w-3.5 h-3.5" />, action: onShareView },
+      { id: 'act-keys', group: 'Actions', label: 'Keyboard shortcuts guide', subtitle: 'Press ? anytime', icon: <Zap className="w-3.5 h-3.5" />, action: onOpenShortcuts },
 
       // Navigation tabs
       { id: 'tab-overview', group: 'Views', label: 'Overview dashboard', icon: <ArrowRight className="w-3.5 h-3.5" />, action: () => onSelectTab('overview') },
@@ -142,6 +151,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenReport,
     onOpenTopics,
     onOpenBackup,
+    onOpenCustomizeOverview,
+    onShareView,
+    onOpenShortcuts,
     onSelectTab,
     onApplyBookmark,
     onSelectTopic,

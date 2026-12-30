@@ -1,4 +1,6 @@
 import {
+  DataHealthIssue,
+  DriverLiftItem,
   HistogramBin,
   HostMetric,
   ListingMeta,
@@ -7,6 +9,8 @@ import {
   MismatchReview,
   MonthlyTrendPoint,
   NeighborhoodMetrics,
+  PeriodBucketMetric,
+  PeriodComparisonResult,
   RatingDistributionPoint,
   RawReviewRecord,
   ReviewRecord,
@@ -14,6 +18,7 @@ import {
   SentimentCategory,
   SentimentOverview,
   SentimentThresholds,
+  SummaryStats,
   TopicDefinition,
   TopicInsight,
   TopicKey,
@@ -1068,4 +1073,397 @@ export function buildListingScorecard(
     mismatchCount,
   };
 }
+
+/**
+ * Computes compound score lift/drag when a topic or frequent word is present
+ * versus absent across the review set.
+ */
+export function computeDriverLift(
+  reviews: ReviewRecord[],
+  topicDefinitions: TopicDefinition[],
+  customStopwords: string[] = []
+): DriverLiftItem[] {
+  if (reviews.length < 4) return [];
+
+  const results: DriverLiftItem[] = [];
+  const stopwords = new Set(DEFAULT_STOPWORDS);
+  for (const w of customStopwords) stopwords.add(w.toLowerCase());
+
+  // Topic drivers
+  for (const def of topicDefinitions) {
+    const withItems = reviews.filter((r) => r.topics.includes(def.key));
+    const withoutItems = reviews.filter((r) => !r.topics.includes(def.key));
+    if (withItems.length < 3 || withoutItems.length < 3) continue;
+
+    const avgWith = withItems.reduce((s, r) => s + r.compound, 0) / withItems.length;
+    const avgWithout = withoutItems.reduce((s, r) => s + r.compound, 0) / withoutItems.length;
+    results.push({
+      id: def.key,
+      label: `${def.label} (topic)`,
+      kind: 'topic',
+      countWith: withItems.length,
+      countWithout: withoutItems.length,
+      avgWith: Number(avgWith.toFixed(3)),
+      avgWithout: Number(avgWithout.toFixed(3)),
+      lift: Number((avgWith - avgWithout).toFixed(3)),
+    });
+  }
+
+  // Top frequent single-word drivers (exclude terms already duplicated as topic label)
+  const topicLabels = new Set(topicDefinitions.map((t) => t.label.toLowerCase()));
+  const frequentTerms = computeWordFrequencies(reviews, {
+    stopwords,
+    maxWords: 45,
+    minWordLength: 4,
+  }).filter((w) => w.count >= 4 && !topicLabels.has(w.text));
+
+  for (const term of frequentTerms) {
+    const regex = new RegExp(`\\b${escapeRegExp(term.text)}\\b`, 'i');
+    const withItems = reviews.filter((r) => regex.test(r.comment));
+    const withoutItems = reviews.filter((r) => !regex.test(r.comment));
+    if (withItems.length < 4 || withoutItems.length < 4) continue;
+
+    const avgWith = withItems.reduce((s, r) => s + r.compound, 0) / withItems.length;
+    const avgWithout = withoutItems.reduce((s, r) => s + r.compound, 0) / withoutItems.length;
+    const lift = Number((avgWith - avgWithout).toFixed(3));
+    if (Math.abs(lift) < 0.04) continue;
+
+    results.push({
+      id: term.text,
+      label: term.text,
+      kind: 'term',
+      countWith: withItems.length,
+      countWithout: withoutItems.length,
+      avgWith: Number(avgWith.toFixed(3)),
+      avgWithout: Number(avgWithout.toFixed(3)),
+      lift,
+    });
+  }
+
+  // Return strongest positive lifts + strongest negative drags sorted descending
+  const sorted = results.sort((a, b) => b.lift - a.lift);
+  const topPos = sorted.filter((i) => i.lift > 0).slice(0, 6);
+  const topNeg = sorted.filter((i) => i.lift < 0).slice(-6);
+  return [...topPos, ...topNeg].sort((a, b) => b.lift - a.lift);
+}
+
+/**
+ * Computes statistical distribution metrics including median, IQR, std dev,
+ * skewness, and Pearson r correlation between star ratings and text sentiment.
+ */
+export function computeSummaryStats(reviews: ReviewRecord[]): SummaryStats {
+  const n = reviews.length;
+  if (n === 0) {
+    return {
+      count: 0,
+      mean: 0,
+      median: 0,
+      q1: 0,
+      q3: 0,
+      iqr: 0,
+      stdDev: 0,
+      skewness: 0,
+      min: 0,
+      max: 0,
+      avgWordCount: 0,
+      ratingCorrelation: null,
+      ratedCount: 0,
+    };
+  }
+
+  const scores = reviews.map((r) => r.compound).sort((a, b) => a - b);
+  const percentile = (p: number) => {
+    const idx = (scores.length - 1) * p;
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    return scores[lo] + (scores[hi] - scores[lo]) * (idx - lo);
+  };
+
+  const mean = scores.reduce((a, b) => a + b, 0) / n;
+  const variance = scores.reduce((s, x) => s + (x - mean) ** 2, 0) / n;
+  const stdDev = Math.sqrt(variance);
+  const skewness =
+    stdDev > 0
+      ? scores.reduce((s, x) => s + ((x - mean) / stdDev) ** 3, 0) / n
+      : 0;
+
+  const q1 = percentile(0.25);
+  const median = percentile(0.5);
+  const q3 = percentile(0.75);
+
+  const avgWordCount =
+    reviews.reduce((sum, r) => sum + r.comment.trim().split(/\s+/).filter(Boolean).length, 0) / n;
+
+  // Pearson correlation between numeric rating and compound score
+  const rated = reviews.filter((r) => typeof r.rating === 'number' && !Number.isNaN(r.rating));
+  let ratingCorrelation: number | null = null;
+  if (rated.length >= 3) {
+    const xs = rated.map((r) => r.rating as number);
+    const ys = rated.map((r) => r.compound);
+    const mx = xs.reduce((a, b) => a + b, 0) / rated.length;
+    const my = ys.reduce((a, b) => a + b, 0) / rated.length;
+    let num = 0;
+    let dx2 = 0;
+    let dy2 = 0;
+    for (let i = 0; i < rated.length; i++) {
+      const dx = xs[i] - mx;
+      const dy = ys[i] - my;
+      num += dx * dy;
+      dx2 += dx * dx;
+      dy2 += dy * dy;
+    }
+    const denom = Math.sqrt(dx2 * dy2);
+    ratingCorrelation = denom > 0 ? Number((num / denom).toFixed(3)) : null;
+  }
+
+  return {
+    count: n,
+    mean: Number(mean.toFixed(3)),
+    median: Number(median.toFixed(3)),
+    q1: Number(q1.toFixed(3)),
+    q3: Number(q3.toFixed(3)),
+    iqr: Number((q3 - q1).toFixed(3)),
+    stdDev: Number(stdDev.toFixed(3)),
+    skewness: Number(skewness.toFixed(3)),
+    min: Number(scores[0].toFixed(3)),
+    max: Number(scores[scores.length - 1].toFixed(3)),
+    avgWordCount: Number(avgWordCount.toFixed(1)),
+    ratingCorrelation,
+    ratedCount: rated.length,
+  };
+}
+
+function summarizeBucket(
+  label: string,
+  items: ReviewRecord[],
+  thresholds: SentimentThresholds
+): PeriodBucketMetric {
+  if (items.length === 0) {
+    return { label, count: 0, avgCompound: 0, avgRating: null, positivePct: 0, negativePct: 0 };
+  }
+  let sumComp = 0;
+  let pos = 0;
+  let neg = 0;
+  let rSum = 0;
+  let rCnt = 0;
+  for (const r of items) {
+    sumComp += r.compound;
+    const cat = getSentimentCategory(r.compound, thresholds);
+    if (cat === 'positive') pos += 1;
+    if (cat === 'negative') neg += 1;
+    if (typeof r.rating === 'number' && !Number.isNaN(r.rating)) {
+      rSum += r.rating;
+      rCnt += 1;
+    }
+  }
+  return {
+    label,
+    count: items.length,
+    avgCompound: Number((sumComp / items.length).toFixed(3)),
+    avgRating: rCnt > 0 ? Number((rSum / rCnt).toFixed(2)) : null,
+    positivePct: Number(((pos / items.length) * 100).toFixed(1)),
+    negativePct: Number(((neg / items.length) * 100).toFixed(1)),
+  };
+}
+
+/**
+ * Groups dated reviews into calendar seasons and days of week.
+ */
+export function computeSeasonalAndWeekdayMetrics(
+  reviews: ReviewRecord[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): { seasons: PeriodBucketMetric[]; weekdays: PeriodBucketMetric[] } {
+  const seasonOrder = ['Winter', 'Spring', 'Summer', 'Fall'];
+  const seasonMap = new Map<string, ReviewRecord[]>(seasonOrder.map((s) => [s, []]));
+
+  const weekdayOrder = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const weekdayMap = new Map<string, ReviewRecord[]>(weekdayOrder.map((d) => [d, []]));
+
+  for (const r of reviews) {
+    if (!r.date) continue;
+    const match = r.date.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) continue;
+    const month = Number(match[2]);
+    const season =
+      month === 12 || month <= 2
+        ? 'Winter'
+        : month >= 3 && month <= 5
+        ? 'Spring'
+        : month >= 6 && month <= 8
+        ? 'Summer'
+        : 'Fall';
+    seasonMap.get(season)?.push(r);
+
+    const parsedDate = new Date(`${match[1]}-${match[2]}-${match[3]}T12:00:00Z`);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      const wd = weekdayOrder[parsedDate.getUTCDay()];
+      weekdayMap.get(wd)?.push(r);
+    }
+  }
+
+  return {
+    seasons: seasonOrder.map((s) => summarizeBucket(s, seasonMap.get(s) ?? [], thresholds)),
+    weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) =>
+      summarizeBucket(d, weekdayMap.get(d) ?? [], thresholds)
+    ),
+  };
+}
+
+/**
+ * Compares the first half (H1 / earlier) vs second half (H2 / later) of dated reviews.
+ */
+export function computePeriodComparison(
+  reviews: ReviewRecord[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): PeriodComparisonResult {
+  const dated = reviews
+    .filter((r) => Boolean(r.date && /^\d{4}-\d{2}-\d{2}/.test(r.date)))
+    .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+
+  if (dated.length < 4) {
+    const empty = { label: '—', rangeLabel: '—', count: 0, avgCompound: 0, avgRating: null, positivePct: 0, negativePct: 0 };
+    return {
+      hasDates: false,
+      splitLabel: 'Need dated reviews',
+      firstHalf: empty,
+      secondHalf: empty,
+      compoundDelta: 0,
+      ratingDelta: null,
+      volumeDeltaPct: 0,
+    };
+  }
+
+  // Prefer calendar H1 (Jan–Jun) vs H2 (Jul–Dec) if single calendar year spans both
+  const years = Array.from(new Set(dated.map((r) => (r.date ?? '').slice(0, 4))));
+  let first: ReviewRecord[] = [];
+  let second: ReviewRecord[] = [];
+  let splitLabel = 'Earlier vs. Later';
+  let firstLabel = 'First half';
+  let secondLabel = 'Second half';
+
+  if (years.length === 1) {
+    const yr = years[0];
+    first = dated.filter((r) => Number((r.date ?? '').slice(5, 7)) <= 6);
+    second = dated.filter((r) => Number((r.date ?? '').slice(5, 7)) >= 7);
+    if (first.length >= 2 && second.length >= 2) {
+      splitLabel = `H1 vs. H2 ${yr}`;
+      firstLabel = `H1 ${yr}`;
+      secondLabel = `H2 ${yr}`;
+    }
+  }
+
+  if (first.length < 2 || second.length < 2) {
+    const mid = Math.floor(dated.length / 2);
+    first = dated.slice(0, mid);
+    second = dated.slice(mid);
+  }
+
+  const m1 = summarizeBucket(firstLabel, first, thresholds);
+  const m2 = summarizeBucket(secondLabel, second, thresholds);
+
+  const rangeOf = (arr: ReviewRecord[]) =>
+    arr.length > 0 ? `${(arr[0].date ?? '').slice(0, 10)} → ${(arr[arr.length - 1].date ?? '').slice(0, 10)}` : '—';
+
+  const ratingDelta =
+    m1.avgRating !== null && m2.avgRating !== null
+      ? Number((m2.avgRating - m1.avgRating).toFixed(2))
+      : null;
+
+  return {
+    hasDates: true,
+    splitLabel,
+    firstHalf: { ...m1, rangeLabel: rangeOf(first) },
+    secondHalf: { ...m2, rangeLabel: rangeOf(second) },
+    compoundDelta: Number((m2.avgCompound - m1.avgCompound).toFixed(3)),
+    ratingDelta,
+    volumeDeltaPct: m1.count > 0 ? Math.round(((m2.count - m1.count) / m1.count) * 100) : 0,
+  };
+}
+
+/**
+ * Audits active dataset quality: duplicates, missing ratings/dates, short blurbs, extreme outliers.
+ */
+export function computeDatasetHealthAudit(reviews: ReviewRecord[]): DataHealthIssue[] {
+  const seenText = new Map<string, Array<string | number>>();
+  const missingRatings: Array<string | number> = [];
+  const missingDates: Array<string | number> = [];
+  const shortComments: Array<string | number> = [];
+  const extremeOutliers: Array<string | number> = [];
+
+  for (const r of reviews) {
+    const norm = r.comment.trim().toLowerCase().replace(/\s+/g, ' ');
+    const list = seenText.get(norm) ?? [];
+    list.push(r.id);
+    seenText.set(norm, list);
+
+    if (typeof r.rating !== 'number' || Number.isNaN(r.rating)) missingRatings.push(r.id);
+    if (!r.date || !/^\d{4}-\d{2}/.test(r.date)) missingDates.push(r.id);
+    if (r.comment.trim().length < 24) shortComments.push(r.id);
+    if (Math.abs(r.compound) >= 0.85) extremeOutliers.push(r.id);
+  }
+
+  const dupIds: Array<string | number> = [];
+  for (const ids of seenText.values()) {
+    if (ids.length > 1) dupIds.push(...ids);
+  }
+
+  return [
+    {
+      id: 'duplicates',
+      label: 'Duplicate review text',
+      count: dupIds.length,
+      severity: dupIds.length > 0 ? 'warning' : 'ok',
+      description:
+        dupIds.length > 0
+          ? 'Exact repeated comments may skew sentiment or keyword counts.'
+          : 'No duplicate review entries detected.',
+      sampleIds: dupIds,
+    },
+    {
+      id: 'missing_ratings',
+      label: 'Missing star ratings',
+      count: missingRatings.length,
+      severity: missingRatings.length > 0 ? 'info' : 'ok',
+      description:
+        missingRatings.length > 0
+          ? 'Reviews without a 1–5 rating are excluded from correlation and star charts.'
+          : 'Every review includes a valid star rating.',
+      sampleIds: missingRatings,
+    },
+    {
+      id: 'missing_dates',
+      label: 'Missing or unparsed dates',
+      count: missingDates.length,
+      severity: missingDates.length > 0 ? 'info' : 'ok',
+      description:
+        missingDates.length > 0
+          ? 'Undated entries cannot appear in monthly, seasonal, or H1/H2 charts.'
+          : 'All reviews include valid ISO dates.',
+      sampleIds: missingDates,
+    },
+    {
+      id: 'short_reviews',
+      label: 'Very short comments (< 24 chars)',
+      count: shortComments.length,
+      severity: shortComments.length > 0 ? 'info' : 'ok',
+      description:
+        shortComments.length > 0
+          ? 'Brief notes often lack enough context for topic detection.'
+          : 'All reviews carry substantial descriptive text.',
+      sampleIds: shortComments,
+    },
+    {
+      id: 'extreme_outliers',
+      label: 'Extreme polarity (|score| ≥ 0.85)',
+      count: extremeOutliers.length,
+      severity: extremeOutliers.length > 0 ? 'info' : 'ok',
+      description:
+        extremeOutliers.length > 0
+          ? 'Highly expressive praise or criticism that pulls listing means.'
+          : 'Scores remain moderately distributed.',
+      sampleIds: extremeOutliers,
+    },
+  ];
+}
+
 
