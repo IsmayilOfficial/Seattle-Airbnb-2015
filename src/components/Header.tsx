@@ -21,7 +21,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenImporter,
 }) => {
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E2E6E3]">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-[#E2E6E3] no-print">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single wordmark */}
         <button

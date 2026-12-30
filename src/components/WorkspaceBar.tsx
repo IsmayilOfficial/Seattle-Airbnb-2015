@@ -1,12 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { SlidersHorizontal, PenLine, X, ChevronDown, Trash2 } from 'lucide-react';
+import {
+  SlidersHorizontal,
+  PenLine,
+  X,
+  ChevronDown,
+  Trash2,
+  Pencil,
+  Check,
+  Printer,
+} from 'lucide-react';
 import {
   ActiveFilters,
   SavedCustomDataset,
   SentimentThresholds,
+  TopicDefinition,
 } from '../types';
 import { THRESHOLD_PRESETS } from '../services/vaderSentiment';
-import { TOPIC_DEFINITIONS } from '../services/textAnalytics';
 
 interface WorkspaceBarProps {
   activeDatasetId: string;
@@ -14,10 +23,13 @@ interface WorkspaceBarProps {
   seattleCount: number;
   repoCount: number;
   customDatasets: SavedCustomDataset[];
+  onRenameCustomDataset: (datasetId: string, nextName: string) => void;
   onDeleteCustomDataset: (datasetId: string) => void;
   thresholds: SentimentThresholds;
   onChangeThresholds: (next: SentimentThresholds) => void;
   onOpenSandbox: () => void;
+  onOpenReport: () => void;
+  topicDefinitions: TopicDefinition[];
   filters: ActiveFilters;
   onUpdateFilters: (patch: Partial<ActiveFilters>) => void;
   onClearAllFilters: () => void;
@@ -32,10 +44,13 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   seattleCount,
   repoCount,
   customDatasets,
+  onRenameCustomDataset,
   onDeleteCustomDataset,
   thresholds,
   onChangeThresholds,
   onOpenSandbox,
+  onOpenReport,
+  topicDefinitions,
   filters,
   onUpdateFilters,
   onClearAllFilters,
@@ -44,6 +59,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
   listingTitleMap,
 }) => {
   const [thresholdOpen, setThresholdOpen] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,11 +81,13 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
     Boolean(filters.neighborhood) ||
     Boolean(filters.topic) ||
     Boolean(filters.keyword) ||
+    Boolean(filters.month) ||
+    filters.mismatchOnly ||
     Boolean(filters.scoreRange) ||
     Boolean(filters.search.trim());
 
   const topicLabel = filters.topic
-    ? TOPIC_DEFINITIONS.find((t) => t.key === filters.topic)?.label ?? filters.topic
+    ? topicDefinitions.find((t) => t.key === filters.topic)?.label ?? filters.topic
     : '';
 
   const matchingPreset = THRESHOLD_PRESETS.find(
@@ -77,8 +96,15 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
       Math.abs(p.thresholds.negative - thresholds.negative) < 0.001
   );
 
+  const commitRename = (id: string) => {
+    if (renameDraft.trim()) {
+      onRenameCustomDataset(id, renameDraft.trim());
+    }
+    setRenamingId(null);
+  };
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 no-print">
       {/* Main single-row workspace toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-[#E2E6E3]">
         {/* Dataset switcher */}
@@ -114,39 +140,92 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             >
               Repo CSV Comments ({repoCount})
             </button>
-            {customDatasets.map((ds) => (
-              <div key={ds.id} className="inline-flex items-center">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeDatasetId === ds.id}
-                  onClick={() => onSelectDataset(ds.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 max-w-[160px] truncate cursor-pointer ${
-                    activeDatasetId === ds.id
-                      ? 'bg-white text-[#14231F] shadow-sm'
-                      : 'text-[#475550] hover:text-[#14231F]'
-                  }`}
-                  title={ds.name}
-                >
-                  {ds.name} ({ds.reviews.length})
-                </button>
-                {activeDatasetId === ds.id && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteCustomDataset(ds.id)}
-                    aria-label={`Delete ${ds.name}`}
-                    className="ml-0.5 p-1 text-[#64726D] hover:text-[#BE123C] transition-colors cursor-pointer"
-                    title="Remove saved dataset"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            ))}
+            {customDatasets.map((ds) => {
+              const isSelected = activeDatasetId === ds.id;
+              const isRenaming = renamingId === ds.id;
+
+              return (
+                <div key={ds.id} className="inline-flex items-center">
+                  {isRenaming ? (
+                    <div className="inline-flex items-center gap-1 bg-white px-1.5 py-0.5 rounded-md shadow-sm">
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitRename(ds.id);
+                          if (e.key === 'Escape') setRenamingId(null);
+                        }}
+                        autoFocus
+                        className="w-28 text-xs text-[#14231F] px-1 py-0.5 border border-[#1E5B4C] rounded"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => commitRename(ds.id)}
+                        aria-label="Save dataset name"
+                        className="p-0.5 text-[#15803D] cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingId(null)}
+                        aria-label="Cancel rename"
+                        className="p-0.5 text-[#64726D] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => onSelectDataset(ds.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 max-w-[160px] truncate cursor-pointer ${
+                          isSelected
+                            ? 'bg-white text-[#14231F] shadow-sm'
+                            : 'text-[#475550] hover:text-[#14231F]'
+                        }`}
+                        title={ds.name}
+                      >
+                        {ds.name} ({ds.reviews.length})
+                      </button>
+                      {isSelected && (
+                        <span className="inline-flex items-center ml-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingId(ds.id);
+                              setRenameDraft(ds.name);
+                            }}
+                            aria-label={`Rename ${ds.name}`}
+                            className="p-1 text-[#64726D] hover:text-[#1E5B4C] transition-colors cursor-pointer"
+                            title="Rename dataset"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCustomDataset(ds.id)}
+                            aria-label={`Delete ${ds.name}`}
+                            className="p-1 text-[#64726D] hover:text-[#BE123C] transition-colors cursor-pointer"
+                            title="Remove saved dataset"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Threshold control + live sandbox trigger */}
+        {/* Threshold control + live sandbox + printable report */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative" ref={popoverRef}>
             <button
@@ -174,7 +253,6 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                   </p>
                 </div>
 
-                {/* Preset buttons */}
                 <div className="flex flex-wrap gap-1.5">
                   {THRESHOLD_PRESETS.map((preset) => {
                     const isActive = matchingPreset?.id === preset.id;
@@ -195,7 +273,6 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                   })}
                 </div>
 
-                {/* Fine-tune sliders */}
                 <div className="space-y-4 pt-2 border-t border-[#E2E6E3]">
                   <div>
                     <div className="flex items-center justify-between text-xs mb-2">
@@ -268,10 +345,19 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
             <PenLine className="w-3.5 h-3.5" />
             Score text
           </button>
+
+          <button
+            type="button"
+            onClick={onOpenReport}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Report
+          </button>
         </div>
       </div>
 
-      {/* Interactive Cross-Filter Bar (appears only when filters are active) */}
+      {/* Interactive Cross-Filter Bar */}
       {hasActiveFilters && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-[#EBF3F0] border border-[#CFE0D9] text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -288,6 +374,28 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
               >
                 Sentiment: <strong className="capitalize">{filters.sentiment}</strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {filters.month && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ month: '' })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer font-mono"
+              >
+                Month: <strong>{filters.month}</strong>
+                <X className="w-3 h-3 text-[#64726D]" />
+              </button>
+            )}
+
+            {filters.mismatchOnly && (
+              <button
+                type="button"
+                onClick={() => onUpdateFilters({ mismatchOnly: false })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CFE0D9] text-[#14231F] hover:border-[#1E5B4C] cursor-pointer"
+              >
+                <strong>Rating mismatches only</strong>
                 <X className="w-3 h-3 text-[#64726D]" />
               </button>
             )}

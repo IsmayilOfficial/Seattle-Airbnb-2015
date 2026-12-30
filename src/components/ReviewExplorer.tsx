@@ -1,38 +1,67 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Search, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  Search,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  Highlighter,
+  Pencil,
+  Trash2,
+  Check,
+  X,
+} from 'lucide-react';
 import {
   ActiveFilters,
   ReviewRecord,
   SentimentCategory,
   SentimentThresholds,
+  TopicDefinition,
   TopicKey,
 } from '../types';
-import { TOPIC_DEFINITIONS } from '../services/textAnalytics';
+import { buildHighlightTokens } from '../services/textAnalytics';
 
 interface ReviewExplorerProps {
   reviews: ReviewRecord[];
   allListingIds: string[];
   listingTitleMap: Record<string, string>;
+  topicDefinitions: TopicDefinition[];
   filters: ActiveFilters;
   thresholds: SentimentThresholds;
+  localReviewIds: Set<string | number>;
   onUpdateFilters: (patch: Partial<ActiveFilters>) => void;
   onClearAllFilters: () => void;
+  onEditLocalReview: (
+    id: string | number,
+    patch: { comment: string; rating?: number; reviewerName?: string }
+  ) => void;
+  onDeleteLocalReview: (id: string | number) => void;
 }
 
 export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   reviews,
   allListingIds,
   listingTitleMap,
+  topicDefinitions,
   filters,
   thresholds,
+  localReviewIds,
   onUpdateFilters,
   onClearAllFilters,
+  onEditLocalReview,
+  onDeleteLocalReview,
 }) => {
   const [sortBy, setSortBy] = useState<'highest' | 'lowest' | 'newest' | 'longest'>('highest');
   const [currentPage, setCurrentPage] = useState(1);
+  const [highlightTokens, setHighlightTokens] = useState(true);
+
+  // Inline edit state for locally saved reviews
+  const [editingId, setEditingId] = useState<string | number | null>(null);
+  const [editComment, setEditComment] = useState('');
+  const [editRating, setEditRating] = useState('');
+  const [editName, setEditName] = useState('');
+
   const pageSize = 12;
 
-  // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
   }, [
@@ -41,6 +70,8 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
     filters.neighborhood,
     filters.topic,
     filters.keyword,
+    filters.month,
+    filters.mismatchOnly,
     filters.scoreRange,
     filters.search,
   ]);
@@ -62,6 +93,33 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginated = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const topicLabelMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const t of topicDefinitions) map[t.key] = t.label;
+    return map;
+  }, [topicDefinitions]);
+
+  const startEditing = (review: ReviewRecord) => {
+    setEditingId(review.id);
+    setEditComment(review.comment);
+    setEditRating(typeof review.rating === 'number' ? String(review.rating) : '');
+    setEditName(review.reviewerName ?? '');
+  };
+
+  const commitEdit = () => {
+    if (editingId === null || !editComment.trim()) return;
+    const numericRating = editRating ? Number(editRating) : undefined;
+    onEditLocalReview(editingId, {
+      comment: editComment.trim(),
+      rating:
+        numericRating !== undefined && !Number.isNaN(numericRating) && numericRating >= 1 && numericRating <= 5
+          ? numericRating
+          : undefined,
+      reviewerName: editName.trim() || undefined,
+    });
+    setEditingId(null);
+  };
 
   const exportCSV = () => {
     const headers = [
@@ -90,7 +148,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
       r.negative,
       r.compound,
       r.sentiment,
-      `"${r.topics.join('; ')}"`,
+      `"${r.topics.map((k) => topicLabelMap[k] ?? k).join('; ')}"`,
     ]);
     const csv = [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -106,7 +164,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
 
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl overflow-hidden">
-      {/* Header & export */}
+      {/* Header & actions */}
       <div className="p-6 pb-4 border-b border-[#E2E6E3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-[#14231F]">
@@ -119,15 +177,30 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={exportCSV}
-          disabled={sorted.length === 0}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Download CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setHighlightTokens((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              highlightTokens
+                ? 'bg-[#EBF3F0] border-[#CFE0D9] text-[#1E5B4C]'
+                : 'bg-white border-[#E2E6E3] text-[#475550] hover:border-[#1E5B4C]'
+            }`}
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+            {highlightTokens ? 'Highlights on' : 'Highlight words'}
+          </button>
+
+          <button
+            type="button"
+            onClick={exportCSV}
+            disabled={sorted.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white border border-[#E2E6E3] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-[#14231F] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Download CSV
+          </button>
+        </div>
       </div>
 
       {/* Filter toolbar */}
@@ -166,7 +239,7 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           className="px-3 py-2 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
         >
           <option value="">All topics</option>
-          {TOPIC_DEFINITIONS.map((t) => (
+          {topicDefinitions.map((t) => (
             <option key={t.key} value={t.key}>
               {t.label}
             </option>
@@ -202,7 +275,27 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
         </div>
       </div>
 
-      {/* Review rows separated by hairline dividers */}
+      {/* Subtle inline highlight legend */}
+      {highlightTokens && paginated.length > 0 && (
+        <div className="px-6 py-2 bg-white border-b border-[#ECEFED] text-[11px] text-[#64726D] flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="px-1 rounded bg-[#ECFDF3] text-[#15803D] font-medium">word</span>
+            Positive signal
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="px-1 rounded bg-[#FFF1F2] text-[#BE123C] font-medium">word</span>
+            Negative signal
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4 text-[#14231F]">
+              word
+            </span>
+            Matched topic term
+          </span>
+        </div>
+      )}
+
+      {/* Review rows */}
       <div className="divide-y divide-[#ECEFED]">
         {paginated.length === 0 ? (
           <div className="p-12 text-center">
@@ -220,6 +313,8 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
           </div>
         ) : (
           paginated.map((review) => {
+            const isLocal = localReviewIds.has(review.id);
+            const isEditing = editingId === review.id;
             const labelColor =
               review.sentiment === 'positive'
                 ? 'text-[#15803D]'
@@ -231,6 +326,10 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
               review.compound > 0
                 ? `+${review.compound.toFixed(4)}`
                 : review.compound.toFixed(4);
+
+            const tokens = highlightTokens && !isEditing
+              ? buildHighlightTokens(review.comment, topicDefinitions)
+              : null;
 
             return (
               <article
@@ -267,25 +366,135 @@ export const ReviewExplorer: React.FC<ReviewExplorerProps> = ({
                     {review.topics.length > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="capitalize">{review.topics.join(', ')}</span>
+                        <span>{review.topics.map((k) => topicLabelMap[k] ?? k).join(', ')}</span>
+                      </>
+                    )}
+                    {isLocal && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#1E5B4C] font-medium">Saved locally</span>
                       </>
                     )}
                   </div>
 
                   <div className="text-xs font-mono shrink-0 flex items-center gap-3 tabular-nums">
-                    <span className="text-[#64726D]">
+                    <span className="text-[#64726D] hidden sm:inline">
                       pos {review.positive.toFixed(2)} · neu {review.neutral.toFixed(2)} · neg{' '}
                       {review.negative.toFixed(2)}
                     </span>
                     <span className={`font-semibold capitalize ${labelColor}`}>
                       {review.sentiment} {scoreText}
                     </span>
+                    {isLocal && !isEditing && (
+                      <span className="inline-flex items-center gap-1 ml-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditing(review)}
+                          aria-label="Edit saved review"
+                          className="p-1 text-[#64726D] hover:text-[#1E5B4C] cursor-pointer"
+                          title="Edit review"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteLocalReview(review.id)}
+                          aria-label="Delete saved review"
+                          className="p-1 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
+                          title="Delete review"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                <p className="text-sm text-[#14231F] leading-relaxed max-w-[78ch]">
-                  {review.comment}
-                </p>
+                {isEditing ? (
+                  <div className="mt-2 space-y-2.5 max-w-[78ch]">
+                    <textarea
+                      rows={3}
+                      value={editComment}
+                      onChange={(e) => setEditComment(e.target.value)}
+                      className="w-full p-2.5 rounded-lg bg-white border border-[#1E5B4C] text-sm text-[#14231F] leading-relaxed"
+                    />
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        placeholder="Guest name"
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F] w-36"
+                      />
+                      <select
+                        value={editRating}
+                        onChange={(e) => setEditRating(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-[#14231F]"
+                      >
+                        <option value="">Unrated</option>
+                        <option value="5">5 stars</option>
+                        <option value="4">4 stars</option>
+                        <option value="3">3 stars</option>
+                        <option value="2">2 stars</option>
+                        <option value="1">1 star</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={commitEdit}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E5B4C] text-white font-medium cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#64726D] hover:text-[#14231F] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-[#14231F] leading-relaxed max-w-[78ch]">
+                    {tokens
+                      ? tokens.map((tok, i) => {
+                          const hasTopic = tok.topics.length > 0;
+                          if (tok.polarity === 'neutral' && !hasTopic) {
+                            return <React.Fragment key={i}>{tok.text}</React.Fragment>;
+                          }
+                          const cls =
+                            tok.polarity === 'positive'
+                              ? 'px-0.5 rounded bg-[#ECFDF3] text-[#15803D]'
+                              : tok.polarity === 'negative'
+                              ? 'px-0.5 rounded bg-[#FFF1F2] text-[#BE123C]'
+                              : '';
+                          const topicCls = hasTopic
+                            ? 'underline decoration-[#1E5B4C]/70 decoration-dotted underline-offset-4'
+                            : '';
+                          const titleParts: string[] = [];
+                          if (tok.polarity !== 'neutral') {
+                            titleParts.push(
+                              `VADER word score: ${tok.score > 0 ? `+${tok.score.toFixed(2)}` : tok.score.toFixed(2)}`
+                            );
+                          }
+                          if (hasTopic) {
+                            titleParts.push(`Topic: ${tok.topics.join(', ')}`);
+                          }
+                          return (
+                            <span
+                              key={i}
+                              title={titleParts.join(' · ')}
+                              className={`${cls} ${topicCls}`}
+                            >
+                              {tok.text}
+                            </span>
+                          );
+                        })
+                      : review.comment}
+                  </p>
+                )}
               </article>
             );
           })

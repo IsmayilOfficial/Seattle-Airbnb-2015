@@ -1,4 +1,5 @@
 import React from 'react';
+import { Settings2 } from 'lucide-react';
 import { TopicInsight, TopicKey, SentimentThresholds } from '../types';
 
 interface TopicInsightsProps {
@@ -6,6 +7,7 @@ interface TopicInsightsProps {
   thresholds: SentimentThresholds;
   activeTopic: TopicKey | '';
   onSelectTopic: (topic: TopicKey | '') => void;
+  onEditTopics: () => void;
 }
 
 export const TopicInsights: React.FC<TopicInsightsProps> = ({
@@ -13,8 +15,15 @@ export const TopicInsights: React.FC<TopicInsightsProps> = ({
   thresholds,
   activeTopic,
   onSelectTopic,
+  onEditTopics,
 }) => {
   const anyMentions = topics.some((t) => t.mentionCount > 0);
+  const gridCols =
+    topics.length <= 2
+      ? 'lg:grid-cols-2'
+      : topics.length === 3
+      ? 'lg:grid-cols-3'
+      : 'lg:grid-cols-4';
 
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl p-6">
@@ -24,26 +33,36 @@ export const TopicInsights: React.FC<TopicInsightsProps> = ({
             Topic insights
           </h2>
           <p className="text-xs text-[#64726D] mt-0.5">
-            Sentiment breakdown across location, cleanliness, host, and noise. Select a topic to filter reviews.
+            Sentiment breakdown across {topics.length} configured topics. Select a topic to filter reviews.
           </p>
         </div>
-        {activeTopic && (
+        <div className="flex items-center gap-3 shrink-0">
+          {activeTopic && (
+            <button
+              type="button"
+              onClick={() => onSelectTopic('')}
+              className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Clear topic filter
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => onSelectTopic('')}
-            className="text-xs font-medium text-[#1E5B4C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={onEditTopics}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E6E3] bg-[#F6F7F5] hover:border-[#1E5B4C] hover:text-[#1E5B4C] text-xs font-medium text-[#14231F] transition-colors cursor-pointer whitespace-nowrap"
           >
-            Clear topic filter
+            <Settings2 className="w-3.5 h-3.5" />
+            Edit topics
           </button>
-        )}
+        </div>
       </div>
 
       {!anyMentions ? (
         <div className="py-10 text-center text-sm text-[#64726D] border-t border-[#E2E6E3]">
-          No hospitality topic mentions were detected in this dataset. Switch to Seattle Airbnb or upload guest reviews to explore location, cleanliness, host, and noise insights.
+          No topic mentions matched your current definitions in this dataset. Click <strong>Edit topics</strong> to tailor keywords or switch back to Seattle Airbnb.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-[#E2E6E3] border-t border-[#E2E6E3]">
+        <div className={`grid grid-cols-1 md:grid-cols-2 ${gridCols} border-t border-l border-[#E2E6E3]`}>
           {topics.map((topic) => {
             const isSelected = activeTopic === topic.key;
             const scoreLabel =
@@ -67,10 +86,8 @@ export const TopicInsights: React.FC<TopicInsightsProps> = ({
                 key={topic.key}
                 type="button"
                 disabled={topic.mentionCount === 0}
-                onClick={() =>
-                  onSelectTopic(isSelected ? '' : topic.key)
-                }
-                className={`text-left p-5 transition-colors flex flex-col justify-between ${
+                onClick={() => onSelectTopic(isSelected ? '' : topic.key)}
+                className={`text-left p-5 border-r border-b border-[#E2E6E3] transition-colors flex flex-col justify-between ${
                   topic.mentionCount === 0
                     ? 'opacity-50 cursor-not-allowed'
                     : isSelected
@@ -82,6 +99,11 @@ export const TopicInsights: React.FC<TopicInsightsProps> = ({
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-sm font-semibold text-[#14231F]">
                       {topic.label}
+                      {topic.isCustom && (
+                        <span className="ml-1.5 text-[10px] font-normal text-[#64726D]">
+                          custom
+                        </span>
+                      )}
                     </h3>
                     <span className={`font-mono text-sm font-semibold tabular-nums ${scoreColor}`}>
                       {scoreLabel}

@@ -1,38 +1,100 @@
-import React, { useState } from 'react';
-import { X, Upload, AlertCircle } from 'lucide-react';
-import { RawReviewRecord } from '../types';
+import React, { useMemo, useState } from 'react';
+import { X, Upload, AlertCircle, ArrowLeft, ArrowRight } from 'lucide-react';
+import { ListingMeta, RawReviewRecord } from '../types';
 
 interface DataImporterModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImportReviews: (rows: RawReviewRecord[], name: string) => void;
+  onImportReviews: (
+    rows: RawReviewRecord[],
+    name: string,
+    listingMeta?: Record<string, ListingMeta>
+  ) => void;
   hasLocalData: boolean;
   onClearLocalData: () => void;
 }
 
-function splitCsvLine(line: string): string[] {
-  const parts: string[] = [];
-  let current = '';
+/**
+ * RFC-style CSV parser that safely handles quoted fields containing commas,
+ * escaped double quotes, and embedded line breaks.
+ */
+function parseCsvMatrix(content: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
   let inQuotes = false;
 
-  for (let c = 0; c < line.length; c++) {
-    const char = line[c];
-    if (char === '"') {
-      if (inQuotes && line[c + 1] === '"') {
-        current += '"';
-        c++;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i];
+    const next = content[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
       } else {
-        inQuotes = !inQuotes;
+        field += ch;
       }
-    } else if (char === ',' && !inQuotes) {
-      parts.push(current.trim());
-      current = '';
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\r' && next === '\n') {
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
     } else {
-      current += char;
+      field += ch;
     }
   }
-  parts.push(current.trim());
-  return parts;
+
+  row.push(field.trim());
+  if (row.some((cell) => cell.length > 0)) rows.push(row);
+  return rows;
+}
+
+interface ColumnMapping {
+  comment: number;
+  listingId: number;
+  rating: number;
+  date: number;
+  reviewerName: number;
+  neighborhood: number;
+  nightlyPrice: number;
+}
+
+function autoDetectMapping(headers: string[]): ColumnMapping {
+  const lower = headers.map((h) => h.toLowerCase());
+  const findIdx = (patterns: string[]) =>
+    lower.findIndex((h) => patterns.some((p) => h.includes(p)));
+
+  const comment = findIdx(['comment', 'review', 'text', 'body', 'feedback', 'message']);
+  const listingId = findIdx(['listing_id', 'listing', 'property', 'video', 'unit', 'id']);
+  const rating = findIdx(['rating', 'stars', 'star', 'score']);
+  const date = findIdx(['date', 'timestamp', 'created', 'month']);
+  const reviewerName = findIdx(['reviewer', 'guest', 'author', 'user', 'name']);
+  const neighborhood = findIdx(['neighborhood', 'neighbourhood', 'area', 'district', 'city']);
+  const nightlyPrice = findIdx(['price', 'rate', 'nightly', 'cost']);
+
+  return {
+    comment: comment >= 0 ? comment : lower.length > 1 ? 1 : 0,
+    listingId: listingId >= 0 ? listingId : -1,
+    rating: rating >= 0 ? rating : -1,
+    date: date >= 0 ? date : -1,
+    reviewerName: reviewerName >= 0 ? reviewerName : -1,
+    neighborhood: neighborhood >= 0 ? neighborhood : -1,
+    nightlyPrice: nightlyPrice >= 0 ? nightlyPrice : -1,
+  };
 }
 
 export const DataImporterModal: React.FC<DataImporterModalProps> = ({
@@ -42,54 +104,35 @@ export const DataImporterModal: React.FC<DataImporterModalProps> = ({
   hasLocalData,
   onClearLocalData,
 }) => {
+  const [step, setStep] = useState<'input' | 'map'>('input');
   const [csvText, setCsvText] = useState('');
   const [datasetName, setDatasetName] = useState('Custom Reviews');
+  const [parsedHeaders, setParsedHeaders] = useState<string[]>([]);
+  const [parsedRows, setParsedRows] = useState<string[][]>([]);
+  const [mapping, setMapping] = useState<ColumnMapping>({
+    comment: 0,
+    listingId: -1,
+    rating: -1,
+    date: -1,
+    reviewerName: -1,
+    neighborhood: -1,
+    nightlyPrice: -1,
+  });
   const [error, setError] = useState<string | null>(null);
+
+  const previewRows = useMemo(() => parsedRows.slice(0, 5), [parsedRows]);
+
+  const validRowCount = useMemo(() => {
+    if (mapping.comment < 0) return 0;
+    return parsedRows.filter((r) => Boolean(r[mapping.comment]?.trim())).length;
+  }, [parsedRows, mapping.comment]);
 
   if (!isOpen) return null;
 
-  const parseCSV = (content: string): RawReviewRecord[] => {
-    const lines = content.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    if (lines.length < 2) {
-      throw new Error('CSV needs a header row and at least one review row.');
-    }
-
-    const header = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
-    let commentIdx = header.findIndex(
-      (h) => h.includes('comment') || h.includes('review') || h.includes('text')
-    );
-    let listingIdx = header.findIndex(
-      (h) => h.includes('listing') || h.includes('video') || h.includes('id')
-    );
-    const ratingIdx = header.findIndex((h) => h.includes('rating') || h.includes('score') || h.includes('stars'));
-    const dateIdx = header.findIndex((h) => h.includes('date'));
-
-    if (commentIdx === -1) commentIdx = header.length > 1 ? 1 : 0;
-    if (listingIdx === -1) listingIdx = 0;
-
-    const rows: RawReviewRecord[] = [];
-    for (let i = 1; i < lines.length; i++) {
-      const parts = splitCsvLine(lines[i]);
-      const comment = parts[commentIdx] ?? '';
-      const listingId = parts[listingIdx] || `LISTING-${i}`;
-      const rawRating = ratingIdx >= 0 ? Number(parts[ratingIdx]) : NaN;
-      const date = dateIdx >= 0 ? parts[dateIdx] : undefined;
-
-      if (comment.trim()) {
-        rows.push({
-          id: `csv-${Date.now()}-${i}`,
-          listingId: listingId.trim() || `LISTING-${i}`,
-          comment: comment.trim(),
-          rating: !Number.isNaN(rawRating) && rawRating > 0 && rawRating <= 5 ? rawRating : undefined,
-          date: date || undefined,
-        });
-      }
-    }
-
-    if (rows.length === 0) {
-      throw new Error('No valid review rows were found. Check column headers and commas.');
-    }
-    return rows;
+  const resetAndClose = () => {
+    setStep('input');
+    setError(null);
+    onClose();
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -104,128 +147,323 @@ export const DataImporterModal: React.FC<DataImporterModalProps> = ({
     reader.readAsText(file);
   };
 
-  const handleImport = () => {
+  const handleParseToStep2 = () => {
     setError(null);
-    try {
-      const rows = parseCSV(csvText);
-      onImportReviews(rows, datasetName.trim() || 'Custom Upload');
-      setCsvText('');
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to parse CSV.');
+    const matrix = parseCsvMatrix(csvText);
+    if (matrix.length < 2) {
+      setError('CSV needs a header row and at least one data row.');
+      return;
     }
+    const headers = matrix[0].map((h, i) => h || `Column ${i + 1}`);
+    const body = matrix.slice(1);
+    setParsedHeaders(headers);
+    setParsedRows(body);
+    setMapping(autoDetectMapping(headers));
+    setStep('map');
   };
 
+  const handleConfirmImport = () => {
+    setError(null);
+    if (mapping.comment < 0) {
+      setError('Select which column contains the review text.');
+      return;
+    }
+
+    const rows: RawReviewRecord[] = [];
+    const metaMap: Record<string, ListingMeta> = {};
+
+    parsedRows.forEach((cols, idx) => {
+      const comment = cols[mapping.comment]?.trim() ?? '';
+      if (!comment) return;
+
+      const listingId =
+        mapping.listingId >= 0 && cols[mapping.listingId]?.trim()
+          ? cols[mapping.listingId].trim()
+          : `LISTING-${idx + 1}`;
+      const rawRating =
+        mapping.rating >= 0 ? Number(cols[mapping.rating]?.replace(/[^0-9.]/g, '')) : NaN;
+      const rating =
+        !Number.isNaN(rawRating) && rawRating > 0 && rawRating <= 5
+          ? rawRating
+          : undefined;
+      const date = mapping.date >= 0 ? cols[mapping.date]?.trim() || undefined : undefined;
+      const reviewerName =
+        mapping.reviewerName >= 0 ? cols[mapping.reviewerName]?.trim() || undefined : undefined;
+      const neighborhood =
+        mapping.neighborhood >= 0 ? cols[mapping.neighborhood]?.trim() || undefined : undefined;
+      const rawPrice =
+        mapping.nightlyPrice >= 0
+          ? Number(cols[mapping.nightlyPrice]?.replace(/[^0-9.]/g, ''))
+          : NaN;
+      const nightlyPrice =
+        !Number.isNaN(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : undefined;
+
+      rows.push({
+        id: `csv-${Date.now()}-${idx}`,
+        listingId,
+        comment,
+        rating,
+        date,
+        reviewerName,
+        neighborhood,
+        nightlyPrice,
+      });
+
+      if ((neighborhood || nightlyPrice) && !metaMap[listingId]) {
+        metaMap[listingId] = {
+          listingId,
+          title: listingId,
+          neighborhood: neighborhood ?? '',
+          roomType: '',
+          nightlyPrice: nightlyPrice ?? 0,
+          hostName: '',
+        };
+      }
+    });
+
+    if (rows.length === 0) {
+      setError('No valid review rows were found with the selected text column.');
+      return;
+    }
+
+    onImportReviews(
+      rows,
+      datasetName.trim() || 'Custom Upload',
+      Object.keys(metaMap).length > 0 ? metaMap : undefined
+    );
+    setCsvText('');
+    setStep('input');
+    onClose();
+  };
+
+  const renderMappingSelect = (
+    label: string,
+    key: keyof ColumnMapping,
+    required = false
+  ) => (
+    <div>
+      <label className="block text-[11px] font-medium text-[#14231F] mb-1">
+        {label} {required && <span className="text-[#BE123C]">*</span>}
+      </label>
+      <select
+        value={mapping[key]}
+        onChange={(e) =>
+          setMapping((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+        }
+        className="w-full px-2.5 py-2 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-xs text-[#14231F] cursor-pointer"
+      >
+        {!required && <option value={-1}>— Not mapped —</option>}
+        {parsedHeaders.map((h, i) => (
+          <option key={i} value={i}>
+            {h}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#14231F]/35 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#14231F]/35 backdrop-blur-[2px] no-print">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Import reviews CSV"
-        className="bg-white border border-[#E2E6E3] rounded-xl max-w-xl w-full p-6 shadow-xl relative"
+        className={`bg-white border border-[#E2E6E3] rounded-xl w-full max-h-[90vh] flex flex-col shadow-xl relative overflow-hidden ${
+          step === 'map' ? 'max-w-3xl' : 'max-w-xl'
+        }`}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close modal"
-          className="absolute right-4 top-4 p-1.5 rounded-lg text-[#64726D] hover:text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        <div className="mb-5 pr-8">
-          <h2 className="font-display text-xl font-semibold text-[#14231F]">
-            Import reviews CSV
-          </h2>
-          <p className="text-xs text-[#64726D] mt-1">
-            Upload or paste rows with <code className="font-mono text-[#14231F]">listing_id, comment</code> (optional: <code className="font-mono text-[#14231F]">rating, date</code>). Uploaded datasets are saved in your browser.
-          </p>
+        <div className="p-6 pb-4 border-b border-[#E2E6E3] flex items-start justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#14231F]">
+              {step === 'input' ? 'Import reviews CSV' : 'Map CSV columns & preview'}
+            </h2>
+            <p className="text-xs text-[#64726D] mt-0.5">
+              {step === 'input'
+                ? 'Step 1 of 2 · Upload a file or paste CSV rows. You will verify column mapping before saving.'
+                : `Step 2 of 2 · Found ${parsedRows.length} rows (${validRowCount} with review text). Stored locally in your browser.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetAndClose}
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-[#64726D] hover:text-[#14231F] hover:bg-[#F6F7F5] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {error && (
-          <div className="mb-4 p-3 rounded-lg bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {error && (
+            <div className="p-3 rounded-lg bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-        <div className="space-y-4 text-xs">
-          <div>
-            <label htmlFor="import-name" className="font-medium text-[#14231F] block mb-1">
-              Dataset name
-            </label>
-            <input
-              id="import-name"
-              type="text"
-              value={datasetName}
-              onChange={(e) => setDatasetName(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-sm text-[#14231F] focus:border-[#1E5B4C]"
-              placeholder="Seattle Summer 2024"
-            />
-          </div>
+          {step === 'input' ? (
+            <div className="space-y-4 text-xs">
+              <div>
+                <label htmlFor="import-name" className="font-medium text-[#14231F] block mb-1">
+                  Dataset name
+                </label>
+                <input
+                  id="import-name"
+                  type="text"
+                  value={datasetName}
+                  onChange={(e) => setDatasetName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] text-sm text-[#14231F] focus:border-[#1E5B4C]"
+                  placeholder="Seattle Summer 2024"
+                />
+              </div>
 
-          <div>
-            <label className="font-medium text-[#14231F] block mb-1">
-              Choose CSV file
-            </label>
-            <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-dashed border-[#CBD3CE] bg-[#FAFBFA] hover:border-[#1E5B4C] text-[#475550] hover:text-[#1E5B4C] cursor-pointer transition-colors">
-              <Upload className="w-4 h-4" />
-              <span>Select a .csv or .txt file</span>
-              <input
-                type="file"
-                accept=".csv,.txt"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-            </label>
-          </div>
+              <div>
+                <label className="font-medium text-[#14231F] block mb-1">
+                  Choose CSV file
+                </label>
+                <label className="flex items-center justify-center gap-2 px-4 py-3.5 rounded-lg border border-dashed border-[#CBD3CE] bg-[#FAFBFA] hover:border-[#1E5B4C] text-[#475550] hover:text-[#1E5B4C] cursor-pointer transition-colors">
+                  <Upload className="w-4 h-4" />
+                  <span>Select a .csv or .txt file</span>
+                  <input
+                    type="file"
+                    accept=".csv,.txt"
+                    onChange={handleFileChange}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
 
-          <div>
-            <label htmlFor="import-csv-text" className="font-medium text-[#14231F] block mb-1">
-              Or paste CSV content
-            </label>
-            <textarea
-              id="import-csv-text"
-              rows={5}
-              value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
-              placeholder={'listing_id,rating,comment\nSEA-101,5,"Clean apartment and friendly host near the market!"\nSEA-102,2,"Loud street noise late at night."'}
-              className="w-full p-3 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] font-mono text-xs text-[#14231F] placeholder-[#64726D] leading-relaxed focus:border-[#1E5B4C]"
-            />
-          </div>
+              <div>
+                <label htmlFor="import-csv-text" className="font-medium text-[#14231F] block mb-1">
+                  Or paste CSV content
+                </label>
+                <textarea
+                  id="import-csv-text"
+                  rows={6}
+                  value={csvText}
+                  onChange={(e) => setCsvText(e.target.value)}
+                  placeholder={
+                    'listing_id,neighborhood,price,rating,date,comment\nSEA-101,Ballard,160,5,2024-06-14,"Clean cottage and friendly host near the locks!"\nSEA-102,Belltown,195,2,2024-06-18,"Loud street noise late at night."'
+                  }
+                  className="w-full p-3 rounded-lg bg-[#F6F7F5] border border-[#E2E6E3] font-mono text-xs text-[#14231F] placeholder-[#64726D] leading-relaxed focus:border-[#1E5B4C]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {/* Auto-detected column mapping */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {renderMappingSelect('Review text', 'comment', true)}
+                {renderMappingSelect('Listing ID', 'listingId')}
+                {renderMappingSelect('Rating (1–5)', 'rating')}
+                {renderMappingSelect('Date', 'date')}
+                {renderMappingSelect('Guest name', 'reviewerName')}
+                {renderMappingSelect('Neighborhood', 'neighborhood')}
+                {renderMappingSelect('Nightly price', 'nightlyPrice')}
+              </div>
+
+              {/* 5-row live preview table */}
+              <div>
+                <h3 className="text-xs font-semibold text-[#14231F] mb-2">
+                  Preview (first {previewRows.length} rows mapped)
+                </h3>
+                <div className="border border-[#E2E6E3] rounded-lg overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#FAFBFA] border-b border-[#E2E6E3] text-[#64726D]">
+                        <th className="py-2 px-3 font-medium">Listing</th>
+                        <th className="py-2 px-3 font-medium">Rating</th>
+                        <th className="py-2 px-3 font-medium">Date</th>
+                        <th className="py-2 px-3 font-medium">Neighborhood</th>
+                        <th className="py-2 px-3 font-medium">Review text</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEFED]">
+                      {previewRows.map((cols, idx) => (
+                        <tr key={idx}>
+                          <td className="py-2 px-3 font-mono text-[#14231F] whitespace-nowrap">
+                            {mapping.listingId >= 0 ? cols[mapping.listingId] || '—' : `LISTING-${idx + 1}`}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[#475550] whitespace-nowrap">
+                            {mapping.rating >= 0 ? cols[mapping.rating] || '—' : '—'}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[#475550] whitespace-nowrap">
+                            {mapping.date >= 0 ? cols[mapping.date] || '—' : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-[#475550] whitespace-nowrap">
+                            {mapping.neighborhood >= 0 ? cols[mapping.neighborhood] || '—' : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-[#14231F] max-w-[260px] truncate">
+                            {mapping.comment >= 0 ? cols[mapping.comment] || '' : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 mt-6 pt-4 border-t border-[#E2E6E3]">
+        <div className="px-6 py-4 border-t border-[#E2E6E3] bg-[#FAFBFA] flex items-center justify-between gap-2">
           <div>
-            {hasLocalData && (
+            {step === 'input' ? (
+              hasLocalData && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearLocalData();
+                    resetAndClose();
+                  }}
+                  className="text-xs font-medium text-[#BE123C] hover:underline cursor-pointer"
+                >
+                  Clear saved local data
+                </button>
+              )
+            ) : (
               <button
                 type="button"
                 onClick={() => {
-                  onClearLocalData();
-                  onClose();
+                  setStep('input');
+                  setError(null);
                 }}
-                className="text-xs font-medium text-[#BE123C] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#475550] hover:text-[#14231F] cursor-pointer"
               >
-                Clear saved local data
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to CSV input
               </button>
             )}
           </div>
+
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={resetAndClose}
               className="px-4 py-2 rounded-lg text-xs font-medium text-[#475550] hover:text-[#14231F] cursor-pointer"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={!csvText.trim()}
-              onClick={handleImport}
-              className="px-4 py-2 rounded-lg text-xs font-medium bg-[#1E5B4C] hover:bg-[#16463A] text-white disabled:opacity-40 cursor-pointer"
-            >
-              Save &amp; analyze
-            </button>
+            {step === 'input' ? (
+              <button
+                type="button"
+                disabled={!csvText.trim()}
+                onClick={handleParseToStep2}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[#1E5B4C] hover:bg-[#16463A] text-white disabled:opacity-40 cursor-pointer"
+              >
+                Preview columns
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={validRowCount === 0}
+                onClick={handleConfirmImport}
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-[#1E5B4C] hover:bg-[#16463A] text-white disabled:opacity-40 cursor-pointer"
+              >
+                Save &amp; analyze ({validRowCount})
+              </button>
+            )}
           </div>
         </div>
       </div>

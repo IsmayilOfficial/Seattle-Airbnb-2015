@@ -2,10 +2,15 @@ import {
   HistogramBin,
   ListingMeta,
   ListingMetrics,
+  MismatchReview,
+  MonthlyTrendPoint,
+  NeighborhoodMetrics,
   RawReviewRecord,
   ReviewRecord,
+  SentimentCategory,
   SentimentOverview,
   SentimentThresholds,
+  TopicDefinition,
   TopicInsight,
   TopicKey,
   WordFrequency,
@@ -16,12 +21,7 @@ import {
   scoreRawText,
 } from './vaderSentiment';
 
-export const TOPIC_DEFINITIONS: Array<{
-  key: TopicKey;
-  label: string;
-  description: string;
-  terms: string[];
-}> = [
+export const DEFAULT_TOPIC_DEFINITIONS: TopicDefinition[] = [
   {
     key: 'location',
     label: 'Location',
@@ -73,6 +73,9 @@ export const TOPIC_DEFINITIONS: Array<{
   },
 ];
 
+// Kept for convenience where default list is referenced directly
+export const TOPIC_DEFINITIONS = DEFAULT_TOPIC_DEFINITIONS;
+
 export const DEFAULT_STOPWORDS = new Set([
   'i', 'me', 'my', 'myself', 'we', 'our', 'ours', 'ourselves', 'you', 'your', 'yours',
   'yourself', 'yourselves', 'he', 'him', 'his', 'himself', 'she', 'her', 'hers',
@@ -94,19 +97,39 @@ export const DEFAULT_STOPWORDS = new Set([
   'three', 'next', 'every', 'ever', 'though', 'didn', 'was', 'had', 'were', 'said',
 ]);
 
-function detectTopicsForComment(comment: string): TopicKey[] {
+const wordScoreCache = new Map<string, number>();
+
+export function getCachedWordPolarity(word: string): number {
+  const key = word.toLowerCase();
+  if (wordScoreCache.has(key)) return wordScoreCache.get(key)!;
+  const score = scoreRawText(key).compound;
+  wordScoreCache.set(key, score);
+  return score;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function commentMatchesTerm(lowerComment: string, term: string): boolean {
+  const normalized = term.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.includes(' ') || normalized.includes('-')) {
+    return lowerComment.includes(normalized);
+  }
+  const regex = new RegExp(`\\b${escapeRegExp(normalized)}\\b`, 'i');
+  return regex.test(lowerComment);
+}
+
+export function detectTopicsForComment(
+  comment: string,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
+): TopicKey[] {
   const lower = comment.toLowerCase();
   const matched: TopicKey[] = [];
 
-  for (const def of TOPIC_DEFINITIONS) {
-    const hasMatch = def.terms.some((term) => {
-      if (term.includes(' ') || term.includes('-')) {
-        return lower.includes(term);
-      }
-      const regex = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      return regex.test(lower);
-    });
-    if (hasMatch) {
+  for (const def of topicDefinitions) {
+    if (def.terms.some((term) => commentMatchesTerm(lower, term))) {
       matched.push(def.key);
     }
   }
@@ -116,11 +139,11 @@ function detectTopicsForComment(comment: string): TopicKey[] {
 
 /**
  * Enriches raw review items with VADER polarity scores and topic tags
- * (sentiment classification is then dynamically applied based on active thresholds)
  */
 export function enrichRawReviews(
   raw: RawReviewRecord[],
-  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
 ): ReviewRecord[] {
   return raw.map((item) => {
     const scores = scoreRawText(item.comment);
@@ -131,24 +154,74 @@ export function enrichRawReviews(
       negative: scores.neg,
       compound: scores.compound,
       sentiment: getSentimentCategory(scores.compound, thresholds),
-      topics: detectTopicsForComment(item.comment),
+      topics: detectTopicsForComment(item.comment, topicDefinitions),
     };
   });
 }
 
 /**
- * Re-classifies already-scored reviews when user adjusts threshold sliders
- * without re-running VADER tokenization.
+ * Re-classifies already-scored reviews when thresholds or topic definitions change
+ * without re-running VADER tokenization on full review bodies.
  */
 export function applyThresholds(
   reviews: Array<Omit<ReviewRecord, 'sentiment' | 'topics'> & { topics?: TopicKey[] }>,
-  thresholds: SentimentThresholds
+  thresholds: SentimentThresholds,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS,
+  redetectTopics = false
 ): ReviewRecord[] {
   return reviews.map((r) => ({
     ...r,
     sentiment: getSentimentCategory(r.compound, thresholds),
-    topics: r.topics ?? detectTopicsForComment(r.comment),
+    topics:
+      redetectTopics || !r.topics
+        ? detectTopicsForComment(r.comment, topicDefinitions)
+        : r.topics,
   }));
+}
+
+export interface HighlightToken {
+  text: string;
+  polarity: 'positive' | 'negative' | 'neutral';
+  score: number;
+  topics: string[];
+}
+
+/**
+ * Splits a review into safe structured tokens for JSX inline highlighting of
+ * VADER-loaded words and matched hospitality topic terms.
+ */
+export function buildHighlightTokens(
+  comment: string,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
+): HighlightToken[] {
+  const termToTopics = new Map<string, string[]>();
+  for (const def of topicDefinitions) {
+    for (const term of def.terms) {
+      const normalized = term.trim().toLowerCase();
+      if (!normalized || normalized.includes(' ')) continue;
+      const existing = termToTopics.get(normalized) ?? [];
+      if (!existing.includes(def.label)) {
+        existing.push(def.label);
+        termToTopics.set(normalized, existing);
+      }
+    }
+  }
+
+  const parts = comment.split(/([A-Za-z0-9'-]+)/);
+  return parts.map((segment) => {
+    if (!segment || !/^[A-Za-z0-9'-]+$/.test(segment)) {
+      return { text: segment, polarity: 'neutral', score: 0, topics: [] };
+    }
+    const clean = segment.toLowerCase().replace(/^['-]+|['-]+$/g, '');
+    if (clean.length < 2) {
+      return { text: segment, polarity: 'neutral', score: 0, topics: [] };
+    }
+    const score = getCachedWordPolarity(clean);
+    const polarity: HighlightToken['polarity'] =
+      score >= 0.25 ? 'positive' : score <= -0.25 ? 'negative' : 'neutral';
+    const topics = termToTopics.get(clean) ?? [];
+    return { text: segment, polarity, score, topics };
+  });
 }
 
 /**
@@ -161,7 +234,7 @@ export function computeWordFrequencies(
     stopwords?: Set<string>;
     minWordLength?: number;
     maxWords?: number;
-    filterSentiment?: 'all' | 'positive' | 'neutral' | 'negative';
+    filterSentiment?: 'all' | SentimentCategory;
     thresholds?: SentimentThresholds;
   } = {}
 ): WordFrequency[] {
@@ -205,7 +278,7 @@ export function computeWordFrequencies(
     .sort((a, b) => b[1].count - a[1].count)
     .slice(0, maxWords)
     .map(([text, data]) => {
-      const lexical = scoreRawText(text).compound;
+      const lexical = getCachedWordPolarity(text);
       const avgReviewCompound = Number((data.compoundSum / Math.max(1, data.count)).toFixed(3));
       const effectiveScore = lexical !== 0 ? lexical : avgReviewCompound;
       return {
@@ -219,15 +292,16 @@ export function computeWordFrequencies(
 }
 
 /**
- * Computes hospitality topic insights for Location, Cleanliness, Host, and Noise
+ * Computes hospitality topic insights for any configured list of topic definitions
  */
 export function computeTopicInsights(
   reviews: ReviewRecord[],
-  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
 ): TopicInsight[] {
   const totalReviews = reviews.length;
 
-  return TOPIC_DEFINITIONS.map((def) => {
+  return topicDefinitions.map((def) => {
     const matching = reviews.filter((r) => r.topics.includes(def.key));
     const count = matching.length;
 
@@ -246,21 +320,14 @@ export function computeTopicInsights(
 
       const lower = r.comment.toLowerCase();
       for (const term of def.terms) {
-        const hit =
-          term.includes(' ') || term.includes('-')
-            ? lower.includes(term)
-            : new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower);
-        if (hit) {
+        if (commentMatchesTerm(lower, term)) {
           termHits[term] = (termHits[term] || 0) + 1;
         }
       }
     }
 
     const sortedByScore = [...matching].sort((a, b) => b.compound - a.compound);
-    const samplePositive =
-      sortedByScore[0] && sortedByScore[0].compound >= thresholds.positive
-        ? sortedByScore[0].comment
-        : sortedByScore[0]?.comment ?? null;
+    const samplePositive = sortedByScore[0]?.comment ?? null;
     const lowest = sortedByScore[sortedByScore.length - 1];
     const sampleCritical =
       lowest && lowest.id !== sortedByScore[0]?.id ? lowest.comment : null;
@@ -274,6 +341,7 @@ export function computeTopicInsights(
       key: def.key,
       label: def.label,
       description: def.description,
+      isCustom: def.isCustom,
       mentionCount: count,
       mentionPct: totalReviews > 0 ? Number(((count / totalReviews) * 100).toFixed(1)) : 0,
       avgCompound: count > 0 ? Number((sumCompound / count).toFixed(3)) : 0,
@@ -288,6 +356,98 @@ export function computeTopicInsights(
       matchedTerms,
     };
   });
+}
+
+/**
+ * Computes monthly volume, sentiment, and rating trend points from dated reviews
+ */
+export function computeMonthlyTrends(
+  reviews: ReviewRecord[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): MonthlyTrendPoint[] {
+  const buckets = new Map<
+    string,
+    { count: number; compoundSum: number; ratingSum: number; ratingCount: number; pos: number; neu: number; neg: number }
+  >();
+
+  for (const r of reviews) {
+    if (!r.date) continue;
+    const match = r.date.match(/^(\d{4})-(\d{2})/);
+    if (!match) continue;
+    const month = `${match[1]}-${match[2]}`;
+    const existing = buckets.get(month) ?? {
+      count: 0,
+      compoundSum: 0,
+      ratingSum: 0,
+      ratingCount: 0,
+      pos: 0,
+      neu: 0,
+      neg: 0,
+    };
+    existing.count += 1;
+    existing.compoundSum += r.compound;
+    const cat = getSentimentCategory(r.compound, thresholds);
+    if (cat === 'positive') existing.pos += 1;
+    else if (cat === 'negative') existing.neg += 1;
+    else existing.neu += 1;
+
+    if (typeof r.rating === 'number' && !Number.isNaN(r.rating)) {
+      existing.ratingSum += r.rating;
+      existing.ratingCount += 1;
+    }
+    buckets.set(month, existing);
+  }
+
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  return Array.from(buckets.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([month, data]) => {
+      const [y, m] = month.split('-');
+      const mIdx = Math.max(0, Math.min(11, Number(m) - 1));
+      const label = `${monthNames[mIdx]} '${y.slice(2)}`;
+      return {
+        month,
+        label,
+        count: data.count,
+        avgCompound: Number((data.compoundSum / data.count).toFixed(3)),
+        avgRating: data.ratingCount > 0 ? Number((data.ratingSum / data.ratingCount).toFixed(2)) : null,
+        positivePct: Number(((data.pos / data.count) * 100).toFixed(1)),
+        neutralPct: Number(((data.neu / data.count) * 100).toFixed(1)),
+        negativePct: Number(((data.neg / data.count) * 100).toFixed(1)),
+      };
+    });
+}
+
+/**
+ * Surfaces reviews where numeric star rating sharply disagrees with text sentiment.
+ */
+export function computeRatingMismatches(
+  reviews: ReviewRecord[],
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+): MismatchReview[] {
+  const results: MismatchReview[] = [];
+
+  for (const r of reviews) {
+    if (typeof r.rating !== 'number' || Number.isNaN(r.rating)) continue;
+    // Normalized star score: 1 -> -1, 3 -> 0, 5 -> +1
+    const normalizedRating = (r.rating - 3) / 2;
+    const gap = Number(Math.abs(normalizedRating - r.compound).toFixed(3));
+
+    const isHighStarLowText = r.rating >= 4 && r.compound <= Math.min(0.15, thresholds.positive - 0.15);
+    const isLowStarHighText = r.rating <= 2 && r.compound >= Math.max(0.1, thresholds.negative + 0.45);
+
+    if (isHighStarLowText || isLowStarHighText) {
+      results.push({
+        review: r,
+        expectedSentiment: r.rating >= 4 ? 'positive' : r.rating <= 2 ? 'negative' : 'neutral',
+        gap,
+        mismatchType: isHighStarLowText ? 'rating_high_text_low' : 'rating_low_text_high',
+      });
+    }
+  }
+
+  return results.sort((a, b) => b.gap - a.gap);
 }
 
 /**
@@ -333,13 +493,41 @@ export function computeHistogramBins(
   return bins;
 }
 
+function buildTopicScoresForItems(
+  items: ReviewRecord[],
+  thresholds: SentimentThresholds,
+  topicDefinitions: TopicDefinition[]
+): Record<TopicKey, { count: number; avgCompound: number | null; positivePct: number }> {
+  const topicScores: Record<TopicKey, { count: number; avgCompound: number | null; positivePct: number }> = {};
+
+  for (const def of topicDefinitions) {
+    const tItems = items.filter((r) => r.topics.includes(def.key));
+    if (tItems.length === 0) {
+      topicScores[def.key] = { count: 0, avgCompound: null, positivePct: 0 };
+    } else {
+      const tAvg = tItems.reduce((acc, cur) => acc + cur.compound, 0) / tItems.length;
+      const tPos = tItems.filter(
+        (r) => getSentimentCategory(r.compound, thresholds) === 'positive'
+      ).length;
+      topicScores[def.key] = {
+        count: tItems.length,
+        avgCompound: Number(tAvg.toFixed(3)),
+        positivePct: Math.round((tPos / tItems.length) * 100),
+      };
+    }
+  }
+
+  return topicScores;
+}
+
 /**
  * Groups reviews by Listing ID and computes full comparative metrics
  */
 export function computeListingMetrics(
   reviews: ReviewRecord[],
   listingMetaMap: Record<string, ListingMeta> = {},
-  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
 ): ListingMetrics[] {
   const groups: Record<string, ReviewRecord[]> = {};
 
@@ -382,41 +570,21 @@ export function computeListingMetrics(
     const topItem = sortedByCompound[0];
     const critItem = sortedByCompound[sortedByCompound.length - 1];
 
-    const topicScores = {} as Record<
-      TopicKey,
-      { count: number; avgCompound: number | null; positivePct: number }
-    >;
-
-    for (const def of TOPIC_DEFINITIONS) {
-      const tItems = items.filter((r) => r.topics.includes(def.key));
-      if (tItems.length === 0) {
-        topicScores[def.key] = { count: 0, avgCompound: null, positivePct: 0 };
-      } else {
-        const tAvg = tItems.reduce((acc, cur) => acc + cur.compound, 0) / tItems.length;
-        const tPos = tItems.filter(
-          (r) => getSentimentCategory(r.compound, thresholds) === 'positive'
-        ).length;
-        topicScores[def.key] = {
-          count: tItems.length,
-          avgCompound: Number(tAvg.toFixed(3)),
-          positivePct: Math.round((tPos / tItems.length) * 100),
-        };
-      }
-    }
-
     const topKeywords = computeWordFrequencies(items, {
       maxWords: 6,
       thresholds,
     }).map((w) => ({ text: w.text, count: w.count }));
 
     const meta = listingMetaMap[listingId];
+    const fallbackNeighborhood = items.find((i) => i.neighborhood)?.neighborhood;
+    const fallbackPrice = items.find((i) => typeof i.nightlyPrice === 'number')?.nightlyPrice;
 
     return {
       listingId,
       title: meta?.title ?? listingId,
-      neighborhood: meta?.neighborhood,
+      neighborhood: meta?.neighborhood ?? fallbackNeighborhood,
       roomType: meta?.roomType,
-      nightlyPrice: meta?.nightlyPrice,
+      nightlyPrice: meta?.nightlyPrice ?? fallbackPrice,
       hostName: meta?.hostName,
       reviewCount: total,
       avgCompound: Number((sumCompound / total).toFixed(3)),
@@ -434,7 +602,7 @@ export function computeListingMetrics(
       topReviewScore: topItem?.compound ?? 0,
       criticalReview: critItem && critItem.id !== topItem?.id ? critItem.comment : '',
       criticalReviewScore: critItem?.compound ?? 0,
-      topicScores,
+      topicScores: buildTopicScoresForItems(items, thresholds, topicDefinitions),
       topKeywords,
     };
   });
@@ -443,12 +611,103 @@ export function computeListingMetrics(
 }
 
 /**
+ * Aggregates reviews and listing metadata by neighborhood for rollup analysis
+ */
+export function computeNeighborhoodMetrics(
+  reviews: ReviewRecord[],
+  listingMetaMap: Record<string, ListingMeta> = {},
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
+): NeighborhoodMetrics[] {
+  const groups = new Map<string, { items: ReviewRecord[]; listingIds: Set<string>; prices: Map<string, number> }>();
+
+  for (const r of reviews) {
+    const meta = listingMetaMap[r.listingId];
+    const neighborhood = meta?.neighborhood ?? r.neighborhood;
+    if (!neighborhood) continue;
+
+    const bucket = groups.get(neighborhood) ?? {
+      items: [],
+      listingIds: new Set<string>(),
+      prices: new Map<string, number>(),
+    };
+    bucket.items.push(r);
+    bucket.listingIds.add(r.listingId);
+    const price = meta?.nightlyPrice ?? r.nightlyPrice;
+    if (typeof price === 'number' && !Number.isNaN(price) && price > 0) {
+      bucket.prices.set(r.listingId, price);
+    }
+    groups.set(neighborhood, bucket);
+  }
+
+  return Array.from(groups.entries())
+    .map(([neighborhood, bucket]) => {
+      const { items, listingIds, prices } = bucket;
+      const total = items.length;
+      let sumCompound = 0;
+      let posCount = 0;
+      let neuCount = 0;
+      let negCount = 0;
+      let ratingSum = 0;
+      let ratingCount = 0;
+
+      for (const r of items) {
+        sumCompound += r.compound;
+        const cat = getSentimentCategory(r.compound, thresholds);
+        if (cat === 'positive') posCount += 1;
+        else if (cat === 'negative') negCount += 1;
+        else neuCount += 1;
+
+        if (typeof r.rating === 'number' && !Number.isNaN(r.rating)) {
+          ratingSum += r.rating;
+          ratingCount += 1;
+        }
+      }
+
+      const sortedByCompound = [...items].sort((a, b) => b.compound - a.compound);
+      const topItem = sortedByCompound[0];
+      const critItem = sortedByCompound[sortedByCompound.length - 1];
+      const priceVals = Array.from(prices.values());
+      const avgPrice =
+        priceVals.length > 0
+          ? Math.round(priceVals.reduce((a, b) => a + b, 0) / priceVals.length)
+          : null;
+
+      return {
+        neighborhood,
+        listingCount: listingIds.size,
+        reviewCount: total,
+        avgCompound: Number((sumCompound / total).toFixed(3)),
+        avgRating: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : null,
+        avgPrice,
+        positiveCount: posCount,
+        neutralCount: neuCount,
+        negativeCount: negCount,
+        positivePct: Number(((posCount / total) * 100).toFixed(1)),
+        neutralPct: Number(((neuCount / total) * 100).toFixed(1)),
+        negativePct: Number(((negCount / total) * 100).toFixed(1)),
+        topReview: topItem?.comment ?? '',
+        topReviewScore: topItem?.compound ?? 0,
+        criticalReview: critItem && critItem.id !== topItem?.id ? critItem.comment : '',
+        criticalReviewScore: critItem?.compound ?? 0,
+        topicScores: buildTopicScoresForItems(items, thresholds, topicDefinitions),
+        topKeywords: computeWordFrequencies(items, {
+          maxWords: 6,
+          thresholds,
+        }).map((w) => ({ text: w.text, count: w.count })),
+      };
+    })
+    .sort((a, b) => b.avgCompound - a.avgCompound);
+}
+
+/**
  * Computes high-level overview metrics across the active review set
  */
 export function computeSentimentOverview(
   reviews: ReviewRecord[],
   listingMetaMap: Record<string, ListingMeta> = {},
-  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS
+  thresholds: SentimentThresholds = DEFAULT_THRESHOLDS,
+  topicDefinitions: TopicDefinition[] = DEFAULT_TOPIC_DEFINITIONS
 ): SentimentOverview {
   const total = reviews.length;
   if (total === 0) {
@@ -510,6 +769,6 @@ export function computeSentimentOverview(
     avgPos: Number((sumPos / total).toFixed(3)),
     avgNeu: Number((sumNeu / total).toFixed(3)),
     avgNeg: Number((sumNeg / total).toFixed(3)),
-    topListings: computeListingMetrics(reviews, listingMetaMap, thresholds),
+    topListings: computeListingMetrics(reviews, listingMetaMap, thresholds, topicDefinitions),
   };
 }

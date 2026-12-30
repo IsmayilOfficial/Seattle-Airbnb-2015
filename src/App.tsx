@@ -8,6 +8,7 @@ import {
   SentimentCategory,
   SentimentThresholds,
   TabKey,
+  TopicDefinition,
   TopicKey,
 } from './types';
 import {
@@ -19,24 +20,35 @@ import {
   applyThresholds,
   computeHistogramBins,
   computeListingMetrics,
+  computeMonthlyTrends,
+  computeNeighborhoodMetrics,
+  computeRatingMismatches,
   computeSentimentOverview,
   computeTopicInsights,
+  DEFAULT_TOPIC_DEFINITIONS,
   enrichRawReviews,
 } from './services/textAnalytics';
 import {
   clearAllLocalData,
   loadAddedReviewsByDataset,
   loadCustomDatasets,
+  loadCustomStopwords,
   loadThresholds,
+  loadTopicDefinitions,
   saveAddedReviewsByDataset,
   saveCustomDatasets,
+  saveCustomStopwords,
   saveThresholds,
+  saveTopicDefinitions,
 } from './services/storage';
 import { DEFAULT_THRESHOLDS } from './services/vaderSentiment';
 import { Header } from './components/Header';
 import { WorkspaceBar } from './components/WorkspaceBar';
 import { OverviewMetrics } from './components/OverviewMetrics';
 import { ChartsRow } from './components/ChartsRow';
+import { TrendChart } from './components/TrendChart';
+import { ValueScatterChart } from './components/ValueScatterChart';
+import { MismatchDetector } from './components/MismatchDetector';
 import { TopicInsights } from './components/TopicInsights';
 import { TopListings } from './components/TopListings';
 import { ListingComparison } from './components/ListingComparison';
@@ -44,6 +56,8 @@ import { WordCloudVisualizer } from './components/WordCloudVisualizer';
 import { ReviewExplorer } from './components/ReviewExplorer';
 import { LiveSentimentDrawer } from './components/LiveSentimentDrawer';
 import { DataImporterModal } from './components/DataImporterModal';
+import { TopicManagerModal } from './components/TopicManagerModal';
+import { PrintReportModal } from './components/PrintReportModal';
 
 const EMPTY_FILTERS: ActiveFilters = {
   sentiment: 'all',
@@ -51,6 +65,8 @@ const EMPTY_FILTERS: ActiveFilters = {
   neighborhood: '',
   topic: '',
   keyword: '',
+  month: '',
+  mismatchOnly: false,
   scoreRange: null,
   search: '',
 };
@@ -68,6 +84,10 @@ export function App() {
 
   // Persisted local preferences & user data
   const [thresholds, setThresholds] = useState<SentimentThresholds>(() => loadThresholds());
+  const [topicDefinitions, setTopicDefinitions] = useState<TopicDefinition[]>(() =>
+    loadTopicDefinitions()
+  );
+  const [customStopwords, setCustomStopwords] = useState<string[]>(() => loadCustomStopwords());
   const [customDatasets, setCustomDatasets] = useState<SavedCustomDataset[]>(() =>
     loadCustomDatasets()
   );
@@ -78,18 +98,31 @@ export function App() {
   // Cross-filtering state
   const [filters, setFilters] = useState<ActiveFilters>(EMPTY_FILTERS);
 
-  // Listing comparison selection
-  const [compareLeftId, setCompareLeftId] = useState<string>('SEA-PIKE-101');
-  const [compareRightId, setCompareRightId] = useState<string>('SEA-CAP-204');
+  // Multi-item comparison state (supports 2 to 4 listings or neighborhoods)
+  const [compareMode, setCompareMode] = useState<'listings' | 'neighborhoods'>('listings');
+  const [compareSelectedIds, setCompareSelectedIds] = useState<string[]>([
+    'SEA-PIKE-101',
+    'SEA-CAP-204',
+  ]);
 
   // Modals / Drawers
   const [isSandboxOpen, setIsSandboxOpen] = useState(false);
   const [isImporterOpen, setIsImporterOpen] = useState(false);
+  const [isTopicModalOpen, setIsTopicModalOpen] = useState(false);
+  const [isReportOpen, setIsReportOpen] = useState(false);
 
   // Persist updates to localStorage
   useEffect(() => {
     saveThresholds(thresholds);
   }, [thresholds]);
+
+  useEffect(() => {
+    saveTopicDefinitions(topicDefinitions);
+  }, [topicDefinitions]);
+
+  useEffect(() => {
+    saveCustomStopwords(customStopwords);
+  }, [customStopwords]);
 
   useEffect(() => {
     saveCustomDatasets(customDatasets);
@@ -99,50 +132,64 @@ export function App() {
     saveAddedReviewsByDataset(addedReviewsByDataset);
   }, [addedReviewsByDataset]);
 
-  // If the currently selected custom dataset was deleted, fall back to Seattle Airbnb
   const activeCustomDataset = useMemo(
     () => customDatasets.find((d) => d.id === activeDatasetId) ?? null,
     [customDatasets, activeDatasetId]
   );
 
-  // Count totals per dataset (including locally added reviews)
   const seattleCount =
     SEATTLE_AIRBNB_REVIEWS.length + (addedReviewsByDataset['seattle_airbnb']?.length ?? 0);
   const repoCount =
     BUNDLED_REVIEWS.length + (addedReviewsByDataset['repo_comments']?.length ?? 0);
 
-  // Listing metadata map (populated for the built-in Seattle Airbnb dataset)
-  const listingMetaMap = useMemo<Record<string, ListingMeta>>(
-    () => (activeDatasetId === 'seattle_airbnb' ? SEATTLE_LISTING_META : {}),
-    [activeDatasetId]
-  );
+  const localReviewIds = useMemo<Set<string | number>>(() => {
+    const list = addedReviewsByDataset[activeDatasetId] ?? [];
+    return new Set(list.map((r) => r.id));
+  }, [addedReviewsByDataset, activeDatasetId]);
 
-  // Base reviews enriched with VADER scores and topic tags (re-scored only when dataset/additions change)
+  // Listing metadata map (built-in Seattle metadata OR uploaded CSV metadata)
+  const listingMetaMap = useMemo<Record<string, ListingMeta>>(() => {
+    if (activeDatasetId === 'seattle_airbnb') return SEATTLE_LISTING_META;
+    if (activeCustomDataset?.listingMeta) return activeCustomDataset.listingMeta;
+    return {};
+  }, [activeDatasetId, activeCustomDataset]);
+
+  // Score base reviews once per dataset / addition change
   const scoredDatasetReviews = useMemo<ReviewRecord[]>(() => {
     const addedRaw = addedReviewsByDataset[activeDatasetId] ?? [];
-    const enrichedAdded = addedRaw.length > 0 ? enrichRawReviews(addedRaw, thresholds) : [];
+    const enrichedAdded =
+      addedRaw.length > 0 ? enrichRawReviews(addedRaw, thresholds, topicDefinitions) : [];
 
     if (activeDatasetId === 'seattle_airbnb') {
-      return [...applyThresholds(SEATTLE_AIRBNB_REVIEWS, thresholds), ...enrichedAdded];
+      return [
+        ...applyThresholds(SEATTLE_AIRBNB_REVIEWS, thresholds, topicDefinitions, true),
+        ...enrichedAdded,
+      ];
     }
     if (activeDatasetId === 'repo_comments') {
-      return [...applyThresholds(BUNDLED_REVIEWS, thresholds), ...enrichedAdded];
+      return [
+        ...applyThresholds(BUNDLED_REVIEWS, thresholds, topicDefinitions, true),
+        ...enrichedAdded,
+      ];
     }
     if (activeCustomDataset) {
-      return [...enrichRawReviews(activeCustomDataset.reviews, thresholds), ...enrichedAdded];
+      return [
+        ...enrichRawReviews(activeCustomDataset.reviews, thresholds, topicDefinitions),
+        ...enrichedAdded,
+      ];
     }
-    return applyThresholds(SEATTLE_AIRBNB_REVIEWS, thresholds);
-    // Note: thresholds are applied below via applyThresholds so we keep VADER scoring fast
+    return applyThresholds(SEATTLE_AIRBNB_REVIEWS, thresholds, topicDefinitions, true);
+    // Re-applying thresholds & topic definitions happens below without re-running VADER tokenization
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDatasetId, activeCustomDataset, addedReviewsByDataset]);
 
-  // Live classification under active VADER thresholds
+  // Live classification under active VADER thresholds & editable topic definitions
   const datasetReviews = useMemo<ReviewRecord[]>(
-    () => applyThresholds(scoredDatasetReviews, thresholds),
-    [scoredDatasetReviews, thresholds]
+    () => applyThresholds(scoredDatasetReviews, thresholds, topicDefinitions, true),
+    [scoredDatasetReviews, thresholds, topicDefinitions]
   );
 
-  // Metadata helpers
+  // Listing metadata helpers
   const allListingIds = useMemo(() => {
     const set = new Set<string>();
     for (const r of datasetReviews) {
@@ -164,25 +211,34 @@ export function App() {
     [allListingIds, listingTitleMap]
   );
 
-  // Full-dataset listing metrics for leaderboards, compare selectors, and bar chart
+  // Full-dataset listing & neighborhood rollups
   const allListings = useMemo(
-    () => computeListingMetrics(datasetReviews, listingMetaMap, thresholds),
-    [datasetReviews, listingMetaMap, thresholds]
+    () =>
+      computeListingMetrics(datasetReviews, listingMetaMap, thresholds, topicDefinitions),
+    [datasetReviews, listingMetaMap, thresholds, topicDefinitions]
   );
 
-  // Ensure compareLeftId / compareRightId point to valid listings in the active dataset
-  useEffect(() => {
-    if (allListings.length === 0) return;
-    const ids = new Set(allListings.map((l) => l.listingId));
-    const nextLeft = ids.has(compareLeftId) ? compareLeftId : allListings[0].listingId;
-    const nextRight =
-      ids.has(compareRightId) && compareRightId !== nextLeft
-        ? compareRightId
-        : allListings.find((l) => l.listingId !== nextLeft)?.listingId ?? nextLeft;
+  const allNeighborhoods = useMemo(
+    () =>
+      computeNeighborhoodMetrics(
+        datasetReviews,
+        listingMetaMap,
+        thresholds,
+        topicDefinitions
+      ),
+    [datasetReviews, listingMetaMap, thresholds, topicDefinitions]
+  );
 
-    if (nextLeft !== compareLeftId) setCompareLeftId(nextLeft);
-    if (nextRight !== compareRightId) setCompareRightId(nextRight);
-  }, [allListings, compareLeftId, compareRightId]);
+  // Full-dataset rating mismatch IDs for quick mismatch cross-filtering
+  const allMismatches = useMemo(
+    () => computeRatingMismatches(datasetReviews, thresholds),
+    [datasetReviews, thresholds]
+  );
+
+  const mismatchIdSet = useMemo(
+    () => new Set(allMismatches.map((m) => m.review.id)),
+    [allMismatches]
+  );
 
   // Apply interactive cross-filters across all dimensions
   const filteredReviews = useMemo<ReviewRecord[]>(() => {
@@ -196,10 +252,16 @@ export function App() {
         return false;
       }
       if (filters.neighborhood) {
-        const hood = listingMetaMap[r.listingId]?.neighborhood ?? '';
+        const hood = listingMetaMap[r.listingId]?.neighborhood ?? r.neighborhood ?? '';
         if (hood !== filters.neighborhood) return false;
       }
       if (filters.topic && !r.topics.includes(filters.topic)) {
+        return false;
+      }
+      if (filters.month && !(r.date ?? '').startsWith(filters.month)) {
+        return false;
+      }
+      if (filters.mismatchOnly && !mismatchIdSet.has(r.id)) {
         return false;
       }
       if (filters.keyword && !matchesKeyword(r.comment, filters.keyword)) {
@@ -215,7 +277,11 @@ export function App() {
       }
       if (q) {
         const title = (listingMetaMap[r.listingId]?.title ?? '').toLowerCase();
-        const hood = (listingMetaMap[r.listingId]?.neighborhood ?? '').toLowerCase();
+        const hood = (
+          listingMetaMap[r.listingId]?.neighborhood ??
+          r.neighborhood ??
+          ''
+        ).toLowerCase();
         const reviewer = (r.reviewerName ?? '').toLowerCase();
         const match =
           r.comment.toLowerCase().includes(q) ||
@@ -227,12 +293,18 @@ export function App() {
       }
       return true;
     });
-  }, [datasetReviews, filters, listingMetaMap]);
+  }, [datasetReviews, filters, listingMetaMap, mismatchIdSet]);
 
   // Derived analytics for active filtered scope
   const overview = useMemo(
-    () => computeSentimentOverview(filteredReviews, listingMetaMap, thresholds),
-    [filteredReviews, listingMetaMap, thresholds]
+    () =>
+      computeSentimentOverview(
+        filteredReviews,
+        listingMetaMap,
+        thresholds,
+        topicDefinitions
+      ),
+    [filteredReviews, listingMetaMap, thresholds, topicDefinitions]
   );
 
   const histogramBins = useMemo(
@@ -241,7 +313,33 @@ export function App() {
   );
 
   const topicInsights = useMemo(
-    () => computeTopicInsights(filteredReviews, thresholds),
+    () => computeTopicInsights(filteredReviews, thresholds, topicDefinitions),
+    [filteredReviews, thresholds, topicDefinitions]
+  );
+
+  // Trend chart uses datasetReviews filtered by everything EXCEPT month so users can click other months smoothly
+  const reviewsForTrends = useMemo(() => {
+    if (!filters.month) return filteredReviews;
+    return datasetReviews.filter((r) => {
+      if (filters.sentiment !== 'all' && r.sentiment !== filters.sentiment) return false;
+      if (filters.listingId && r.listingId !== filters.listingId) return false;
+      if (filters.neighborhood) {
+        const hood = listingMetaMap[r.listingId]?.neighborhood ?? r.neighborhood ?? '';
+        if (hood !== filters.neighborhood) return false;
+      }
+      if (filters.topic && !r.topics.includes(filters.topic)) return false;
+      if (filters.mismatchOnly && !mismatchIdSet.has(r.id)) return false;
+      return true;
+    });
+  }, [datasetReviews, filteredReviews, filters, listingMetaMap, mismatchIdSet]);
+
+  const monthlyTrends = useMemo(
+    () => computeMonthlyTrends(reviewsForTrends, thresholds),
+    [reviewsForTrends, thresholds]
+  );
+
+  const filteredMismatches = useMemo(
+    () => computeRatingMismatches(filteredReviews, thresholds),
     [filteredReviews, thresholds]
   );
 
@@ -254,7 +352,8 @@ export function App() {
 
   const hasLocalData =
     customDatasets.length > 0 ||
-    Object.values(addedReviewsByDataset).some((list) => list.length > 0);
+    Object.values(addedReviewsByDataset).some((list) => list.length > 0) ||
+    customStopwords.length > 0;
 
   // Handlers
   const handleUpdateFilters = useCallback((patch: Partial<ActiveFilters>) => {
@@ -268,6 +367,13 @@ export function App() {
   const handleSelectDataset = useCallback((datasetId: string) => {
     setActiveDatasetId(datasetId);
     setFilters(EMPTY_FILTERS);
+    setCompareMode('listings');
+  }, []);
+
+  const handleRenameCustomDataset = useCallback((datasetId: string, nextName: string) => {
+    setCustomDatasets((prev) =>
+      prev.map((d) => (d.id === datasetId ? { ...d, name: nextName } : d))
+    );
   }, []);
 
   const handleDeleteCustomDataset = useCallback(
@@ -287,19 +393,24 @@ export function App() {
     [activeDatasetId]
   );
 
-  const handleImportReviews = useCallback((rows: RawReviewRecord[], name: string) => {
-    const id = `custom-${Date.now()}`;
-    const newDataset: SavedCustomDataset = {
-      id,
-      name,
-      createdAt: new Date().toISOString(),
-      reviews: rows,
-    };
-    setCustomDatasets((prev) => [...prev, newDataset]);
-    setActiveDatasetId(id);
-    setFilters(EMPTY_FILTERS);
-    setActiveTab('overview');
-  }, []);
+  const handleImportReviews = useCallback(
+    (rows: RawReviewRecord[], name: string, listingMeta?: Record<string, ListingMeta>) => {
+      const id = `custom-${Date.now()}`;
+      const newDataset: SavedCustomDataset = {
+        id,
+        name,
+        createdAt: new Date().toISOString(),
+        reviews: rows,
+        listingMeta,
+      };
+      setCustomDatasets((prev) => [...prev, newDataset]);
+      setActiveDatasetId(id);
+      setFilters(EMPTY_FILTERS);
+      setCompareMode('listings');
+      setActiveTab('overview');
+    },
+    []
+  );
 
   const handleAddReview = useCallback(
     (payload: {
@@ -316,6 +427,7 @@ export function App() {
         rating: payload.rating,
         reviewerName: payload.reviewerName,
         date: today,
+        isLocal: true,
       };
       setAddedReviewsByDataset((prev) => ({
         ...prev,
@@ -325,29 +437,107 @@ export function App() {
     [activeDatasetId]
   );
 
+  const handleEditLocalReview = useCallback(
+    (
+      id: string | number,
+      patch: { comment: string; rating?: number; reviewerName?: string }
+    ) => {
+      setAddedReviewsByDataset((prev) => {
+        const list = prev[activeDatasetId] ?? [];
+        return {
+          ...prev,
+          [activeDatasetId]: list.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        };
+      });
+    },
+    [activeDatasetId]
+  );
+
+  const handleDeleteLocalReview = useCallback(
+    (id: string | number) => {
+      setAddedReviewsByDataset((prev) => {
+        const list = prev[activeDatasetId] ?? [];
+        return {
+          ...prev,
+          [activeDatasetId]: list.filter((r) => r.id !== id),
+        };
+      });
+    },
+    [activeDatasetId]
+  );
+
+  const handleAddStopword = useCallback((word: string) => {
+    const clean = word.trim().toLowerCase();
+    if (!clean) return;
+    setCustomStopwords((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+  }, []);
+
+  const handleRemoveStopword = useCallback((word: string) => {
+    setCustomStopwords((prev) => prev.filter((w) => w !== word));
+  }, []);
+
+  const handleResetStopwords = useCallback(() => {
+    setCustomStopwords([]);
+  }, []);
+
   const handleClearLocalData = useCallback(() => {
     clearAllLocalData();
     setCustomDatasets([]);
     setAddedReviewsByDataset({});
     setThresholds(DEFAULT_THRESHOLDS);
+    setTopicDefinitions(DEFAULT_TOPIC_DEFINITIONS);
+    setCustomStopwords([]);
     setActiveDatasetId('seattle_airbnb');
     setFilters(EMPTY_FILTERS);
   }, []);
 
   const handleCompareListing = useCallback(
     (listingId: string) => {
-      if (listingId === compareLeftId) {
-        setActiveTab('compare');
-        return;
-      }
-      setCompareRightId(listingId);
+      setCompareMode('listings');
+      setCompareSelectedIds((prev) => {
+        if (prev.includes(listingId)) return prev;
+        if (prev.length < 4) return [...prev, listingId];
+        return [...prev.slice(0, 3), listingId];
+      });
       setActiveTab('compare');
     },
-    [compareLeftId]
+    []
+  );
+
+  const handleCompareNeighborhood = useCallback((neighborhood: string) => {
+    setCompareMode('neighborhoods');
+    setCompareSelectedIds((prev) => {
+      const valid = prev.filter((id) => allNeighborhoods.some((n) => n.neighborhood === id));
+      if (valid.includes(neighborhood)) return valid;
+      if (valid.length < 2) {
+        const fallback = allNeighborhoods.find((n) => n.neighborhood !== neighborhood)?.neighborhood;
+        return fallback ? [fallback, neighborhood] : [neighborhood];
+      }
+      if (valid.length < 4) return [...valid, neighborhood];
+      return [...valid.slice(0, 3), neighborhood];
+    });
+    setActiveTab('compare');
+  }, [allNeighborhoods]);
+
+  const handleChangeCompareMode = useCallback(
+    (mode: 'listings' | 'neighborhoods') => {
+      setCompareMode(mode);
+      if (mode === 'neighborhoods') {
+        setCompareSelectedIds(allNeighborhoods.slice(0, 2).map((n) => n.neighborhood));
+      } else {
+        setCompareSelectedIds(allListings.slice(0, 2).map((l) => l.listingId));
+      }
+    },
+    [allListings, allNeighborhoods]
   );
 
   const handleFilterListingReviews = useCallback((listingId: string) => {
     setFilters({ ...EMPTY_FILTERS, listingId });
+    setActiveTab('reviews');
+  }, []);
+
+  const handleFilterNeighborhoodReviews = useCallback((neighborhood: string) => {
+    setFilters({ ...EMPTY_FILTERS, neighborhood });
     setActiveTab('reviews');
   }, []);
 
@@ -369,17 +559,24 @@ export function App() {
         onOpenImporter={() => setIsImporterOpen(true)}
       />
 
-      <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+      <main
+        className={`flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6 ${
+          isReportOpen ? 'no-print' : ''
+        }`}
+      >
         <WorkspaceBar
           activeDatasetId={activeDatasetId}
           onSelectDataset={handleSelectDataset}
           seattleCount={seattleCount}
           repoCount={repoCount}
           customDatasets={customDatasets}
+          onRenameCustomDataset={handleRenameCustomDataset}
           onDeleteCustomDataset={handleDeleteCustomDataset}
           thresholds={thresholds}
           onChangeThresholds={setThresholds}
           onOpenSandbox={() => setIsSandboxOpen(true)}
+          onOpenReport={() => setIsReportOpen(true)}
+          topicDefinitions={topicDefinitions}
           filters={filters}
           onUpdateFilters={handleUpdateFilters}
           onClearAllFilters={handleClearAllFilters}
@@ -401,9 +598,9 @@ export function App() {
                 </h1>
                 <p className="text-sm text-[#475550] mt-1.5 max-w-[68ch]">
                   {activeDatasetId === 'seattle_airbnb'
-                    ? 'Explore guest sentiment across 12 Seattle neighborhoods, adjust VADER cutoffs live, and click any chart, topic, or keyword to cross-filter reviews.'
+                    ? 'Explore guest sentiment across 12 Seattle neighborhoods, inspect seasonal trends and price value, edit custom topics, and click any chart to cross-filter.'
                     : activeDatasetId === 'repo_comments'
-                    ? 'Bundled comment sample from the repository CSV scored with VADER polarity. Switch back to Seattle Airbnb for hospitality topic and rating analysis.'
+                    ? 'Bundled comment sample from the repository CSV scored with VADER polarity. Switch back to Seattle Airbnb for trend, pricing, and rating mismatch insights.'
                     : 'Custom CSV dataset stored locally in your browser with full VADER polarity scoring and interactive cross-filtering.'}
                 </p>
               </div>
@@ -428,17 +625,48 @@ export function App() {
               listings={allListings}
             />
 
+            <TrendChart
+              points={monthlyTrends}
+              thresholds={thresholds}
+              activeMonth={filters.month}
+              onSelectMonth={(month) => handleUpdateFilters({ month })}
+            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+              <div className="lg:col-span-7 flex flex-col">
+                <ValueScatterChart
+                  listings={allListings}
+                  thresholds={thresholds}
+                  activeListingId={filters.listingId}
+                  onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
+                />
+              </div>
+              <div className="lg:col-span-5 flex flex-col">
+                <MismatchDetector
+                  mismatches={filters.mismatchOnly ? allMismatches : filteredMismatches}
+                  listingTitleMap={listingTitleMap}
+                  activeMismatchOnly={filters.mismatchOnly}
+                  onToggleMismatchFilter={() =>
+                    handleUpdateFilters({ mismatchOnly: !filters.mismatchOnly })
+                  }
+                  onSelectReviewListing={handleFilterListingReviews}
+                />
+              </div>
+            </div>
+
             <TopicInsights
               topics={topicInsights}
               thresholds={thresholds}
               activeTopic={filters.topic}
               onSelectTopic={handleSelectTopic}
+              onEditTopics={() => setIsTopicModalOpen(true)}
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7">
                 <TopListings
                   listings={allListings}
+                  neighborhoodsRollup={allNeighborhoods}
                   thresholds={thresholds}
                   activeListingId={filters.listingId}
                   activeNeighborhood={filters.neighborhood}
@@ -447,6 +675,7 @@ export function App() {
                     handleUpdateFilters({ neighborhood })
                   }
                   onCompareListing={handleCompareListing}
+                  onCompareNeighborhood={handleCompareNeighborhood}
                   compact
                   onViewAll={() => setActiveTab('listings')}
                 />
@@ -457,6 +686,10 @@ export function App() {
                   thresholds={thresholds}
                   activeKeyword={filters.keyword}
                   onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
+                  customStopwords={customStopwords}
+                  onAddStopword={handleAddStopword}
+                  onRemoveStopword={handleRemoveStopword}
+                  onResetStopwords={handleResetStopwords}
                   compact
                   onViewAll={() => setActiveTab('keywords')}
                 />
@@ -468,24 +701,29 @@ export function App() {
         {activeTab === 'listings' && (
           <TopListings
             listings={allListings}
+            neighborhoodsRollup={allNeighborhoods}
             thresholds={thresholds}
             activeListingId={filters.listingId}
             activeNeighborhood={filters.neighborhood}
             onSelectListing={(listingId) => handleUpdateFilters({ listingId })}
             onSelectNeighborhood={(neighborhood) => handleUpdateFilters({ neighborhood })}
             onCompareListing={handleCompareListing}
+            onCompareNeighborhood={handleCompareNeighborhood}
           />
         )}
 
         {activeTab === 'compare' && (
           <ListingComparison
+            mode={compareMode}
+            onChangeMode={handleChangeCompareMode}
             listings={allListings}
-            leftId={compareLeftId}
-            rightId={compareRightId}
-            onChangeLeft={setCompareLeftId}
-            onChangeRight={setCompareRightId}
+            neighborhoods={allNeighborhoods}
+            selectedIds={compareSelectedIds}
+            onChangeSelectedIds={setCompareSelectedIds}
+            topicDefinitions={topicDefinitions}
             thresholds={thresholds}
             onFilterListingReviews={handleFilterListingReviews}
+            onFilterNeighborhoodReviews={handleFilterNeighborhoodReviews}
           />
         )}
 
@@ -495,6 +733,10 @@ export function App() {
             thresholds={thresholds}
             activeKeyword={filters.keyword}
             onSelectKeyword={(keyword) => handleUpdateFilters({ keyword })}
+            customStopwords={customStopwords}
+            onAddStopword={handleAddStopword}
+            onRemoveStopword={handleRemoveStopword}
+            onResetStopwords={handleResetStopwords}
           />
         )}
 
@@ -503,18 +745,22 @@ export function App() {
             reviews={filteredReviews}
             allListingIds={allListingIds}
             listingTitleMap={listingTitleMap}
+            topicDefinitions={topicDefinitions}
             filters={filters}
             thresholds={thresholds}
+            localReviewIds={localReviewIds}
             onUpdateFilters={handleUpdateFilters}
             onClearAllFilters={handleClearAllFilters}
+            onEditLocalReview={handleEditLocalReview}
+            onDeleteLocalReview={handleDeleteLocalReview}
           />
         )}
       </main>
 
-      <footer className="border-t border-[#E2E6E3] bg-white mt-10">
+      <footer className="border-t border-[#E2E6E3] bg-white mt-10 no-print">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64726D]">
           <span>Seattle Stays · VADER Sentiment Analytics</span>
-          <span>Custom uploads &amp; added reviews stay in your browser · MIT License</span>
+          <span>Custom uploads, topics, stopwords &amp; edits stay in your browser · MIT License</span>
         </div>
       </footer>
 
@@ -533,6 +779,30 @@ export function App() {
         onImportReviews={handleImportReviews}
         hasLocalData={hasLocalData}
         onClearLocalData={handleClearLocalData}
+      />
+
+      <TopicManagerModal
+        isOpen={isTopicModalOpen}
+        onClose={() => setIsTopicModalOpen(false)}
+        topics={topicDefinitions}
+        onSaveTopics={(next) => {
+          setTopicDefinitions(next);
+          if (filters.topic && !next.some((t) => t.key === filters.topic)) {
+            handleUpdateFilters({ topic: '' });
+          }
+        }}
+      />
+
+      <PrintReportModal
+        isOpen={isReportOpen}
+        onClose={() => setIsReportOpen(false)}
+        datasetLabel={datasetLabel}
+        thresholds={thresholds}
+        overview={overview}
+        topics={topicInsights}
+        listings={allListings}
+        neighborhoods={allNeighborhoods}
+        mismatches={filteredMismatches}
       />
     </div>
   );

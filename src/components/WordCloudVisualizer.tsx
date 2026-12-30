@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Ban, X, RotateCcw } from 'lucide-react';
 import { ReviewRecord, SentimentCategory, SentimentThresholds } from '../types';
 import { computeWordFrequencies, DEFAULT_STOPWORDS } from '../services/textAnalytics';
 
@@ -8,6 +8,10 @@ interface WordCloudVisualizerProps {
   thresholds: SentimentThresholds;
   activeKeyword: string;
   onSelectKeyword: (word: string) => void;
+  customStopwords: string[];
+  onAddStopword: (word: string) => void;
+  onRemoveStopword: (word: string) => void;
+  onResetStopwords: () => void;
   compact?: boolean;
   onViewAll?: () => void;
 }
@@ -17,22 +21,36 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
   thresholds,
   activeKeyword,
   onSelectKeyword,
+  customStopwords,
+  onAddStopword,
+  onRemoveStopword,
+  onResetStopwords,
   compact = false,
   onViewAll,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [sentimentFilter, setSentimentFilter] = useState<'all' | SentimentCategory>('all');
   const [useStopwords, setUseStopwords] = useState(true);
+  const [stopwordInput, setStopwordInput] = useState('');
+  const [showStopwordManager, setShowStopwordManager] = useState(false);
+
+  const combinedStopwords = useMemo(() => {
+    const next = useStopwords ? new Set(DEFAULT_STOPWORDS) : new Set<string>();
+    for (const w of customStopwords) {
+      next.add(w.trim().toLowerCase());
+    }
+    return next;
+  }, [useStopwords, customStopwords]);
 
   const words = useMemo(() => {
     return computeWordFrequencies(reviews, {
-      stopwords: useStopwords ? DEFAULT_STOPWORDS : new Set(),
+      stopwords: combinedStopwords,
       minWordLength: 3,
       maxWords: compact ? 36 : 85,
       filterSentiment: sentimentFilter,
       thresholds,
     });
-  }, [reviews, useStopwords, compact, sentimentFilter, thresholds]);
+  }, [reviews, combinedStopwords, compact, sentimentFilter, thresholds]);
 
   const filteredWords = useMemo(() => {
     if (!searchTerm.trim()) return words;
@@ -41,6 +59,18 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
   }, [words, searchTerm]);
 
   const maxCount = Math.max(...words.map((w) => w.count), 1);
+
+  const handleStopwordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parts = stopwordInput
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length >= 2);
+    for (const p of parts) {
+      onAddStopword(p);
+    }
+    setStopwordInput('');
+  };
 
   return (
     <section className="bg-white border border-[#E2E6E3] rounded-xl p-6">
@@ -96,6 +126,19 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
               >
                 {useStopwords ? 'Common words hidden' : 'Showing all words'}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowStopwordManager((v) => !v)}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showStopwordManager
+                    ? 'bg-[#14231F] border-[#14231F] text-white'
+                    : 'bg-white border-[#E2E6E3] text-[#14231F] hover:border-[#1E5B4C]'
+                }`}
+              >
+                <Ban className="w-3.5 h-3.5" />
+                Stopwords{customStopwords.length > 0 ? ` (${customStopwords.length})` : ''}
+              </button>
             </>
           )}
 
@@ -110,6 +153,68 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Inline custom stopwords manager (full view only) */}
+      {!compact && showStopwordManager && (
+        <div className="mt-4 p-4 rounded-lg bg-[#FAFBFA] border border-[#E2E6E3] space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-[#14231F]">Custom ignored words</h3>
+              <p className="text-[11px] text-[#64726D]">
+                Hide filler words (such as “seattle”, “airbnb”, or “stay”) from the cloud and term rankings. Saved in your browser.
+              </p>
+            </div>
+            {customStopwords.length > 0 && (
+              <button
+                type="button"
+                onClick={onResetStopwords}
+                className="inline-flex items-center gap-1 text-xs text-[#64726D] hover:text-[#14231F] cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Clear custom
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleStopwordSubmit} className="flex gap-2">
+            <input
+              type="text"
+              value={stopwordInput}
+              onChange={(e) => setStopwordInput(e.target.value)}
+              placeholder="Add word(s) to hide, comma-separated…"
+              className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-[#E2E6E3] text-xs text-[#14231F]"
+            />
+            <button
+              type="submit"
+              disabled={!stopwordInput.trim()}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#1E5B4C] text-white hover:bg-[#16463A] disabled:opacity-40 cursor-pointer"
+            >
+              Hide word
+            </button>
+          </form>
+
+          {customStopwords.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {customStopwords.map((word) => (
+                <span
+                  key={word}
+                  className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-md bg-white border border-[#E2E6E3] text-xs font-mono text-[#14231F]"
+                >
+                  {word}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveStopword(word)}
+                    aria-label={`Restore ${word}`}
+                    className="p-0.5 text-[#64726D] hover:text-[#BE123C] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className={compact ? 'pt-5' : 'pt-6 grid grid-cols-1 lg:grid-cols-12 gap-8'}>
         {/* Word cloud canvas */}
@@ -180,32 +285,45 @@ export const WordCloudVisualizer: React.FC<WordCloudVisualizerProps> = ({
                     : '#2B5964';
 
                 return (
-                  <button
+                  <div
                     key={item.text}
-                    type="button"
-                    onClick={() => onSelectKeyword(isSelected ? '' : item.text)}
-                    className={`w-full py-2.5 px-1 text-left transition-colors cursor-pointer ${
+                    className={`py-2.5 px-1 flex items-center gap-2 transition-colors ${
                       isSelected ? 'bg-[#EBF3F0]' : 'hover:bg-[#F6F7F5]'
                     }`}
                   >
-                    <div className="flex items-baseline justify-between text-xs mb-1">
-                      <span className="text-[#14231F] font-medium">
-                        <span className="font-mono text-[#64726D] mr-2 tabular-nums">
-                          {idx + 1}
+                    <button
+                      type="button"
+                      onClick={() => onSelectKeyword(isSelected ? '' : item.text)}
+                      className="flex-1 text-left cursor-pointer"
+                    >
+                      <div className="flex items-baseline justify-between text-xs mb-1">
+                        <span className="text-[#14231F] font-medium">
+                          <span className="font-mono text-[#64726D] mr-2 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          {item.text}
                         </span>
-                        {item.text}
-                      </span>
-                      <span className="font-mono text-[#475550] tabular-nums">
-                        {item.count}
-                      </span>
-                    </div>
-                    <div className="h-1 w-full bg-[#ECEFED] rounded-full overflow-hidden">
-                      <div
-                        style={{ width: `${widthPct}%`, backgroundColor: barColor }}
-                        className="h-full rounded-full"
-                      />
-                    </div>
-                  </button>
+                        <span className="font-mono text-[#475550] tabular-nums">
+                          {item.count}
+                        </span>
+                      </div>
+                      <div className="h-1 w-full bg-[#ECEFED] rounded-full overflow-hidden">
+                        <div
+                          style={{ width: `${widthPct}%`, backgroundColor: barColor }}
+                          className="h-full rounded-full"
+                        />
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddStopword(item.text)}
+                      title={`Hide "${item.text}" as stopword`}
+                      aria-label={`Hide ${item.text}`}
+                      className="p-1 text-[#9FAEA7] hover:text-[#BE123C] cursor-pointer shrink-0"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 );
               })}
             </div>

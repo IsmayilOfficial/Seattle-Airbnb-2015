@@ -1,6 +1,14 @@
 export type SentimentCategory = 'positive' | 'neutral' | 'negative';
 
-export type TopicKey = 'location' | 'cleanliness' | 'host' | 'noise';
+export type TopicKey = string;
+
+export interface TopicDefinition {
+  key: TopicKey;
+  label: string;
+  description: string;
+  terms: string[];
+  isCustom?: boolean;
+}
 
 export type TabKey = 'overview' | 'listings' | 'compare' | 'keywords' | 'reviews';
 
@@ -18,6 +26,9 @@ export interface RawReviewRecord {
   date?: string;
   rating?: number;
   reviewerName?: string;
+  neighborhood?: string;
+  nightlyPrice?: number;
+  isLocal?: boolean;
 }
 
 export interface ReviewRecord extends RawReviewRecord {
@@ -65,10 +76,50 @@ export interface ListingMetrics {
   topKeywords: Array<{ text: string; count: number }>;
 }
 
+export interface NeighborhoodMetrics {
+  neighborhood: string;
+  listingCount: number;
+  reviewCount: number;
+  avgCompound: number;
+  avgRating: number | null;
+  avgPrice: number | null;
+  positiveCount: number;
+  neutralCount: number;
+  negativeCount: number;
+  positivePct: number;
+  neutralPct: number;
+  negativePct: number;
+  topReview: string;
+  topReviewScore: number;
+  criticalReview: string;
+  criticalReviewScore: number;
+  topicScores: Record<TopicKey, { count: number; avgCompound: number | null; positivePct: number }>;
+  topKeywords: Array<{ text: string; count: number }>;
+}
+
+export interface MonthlyTrendPoint {
+  month: string; // e.g., '2015-05'
+  label: string; // e.g., 'May 15'
+  count: number;
+  avgCompound: number;
+  avgRating: number | null;
+  positivePct: number;
+  neutralPct: number;
+  negativePct: number;
+}
+
+export interface MismatchReview {
+  review: ReviewRecord;
+  expectedSentiment: SentimentCategory;
+  gap: number;
+  mismatchType: 'rating_high_text_low' | 'rating_low_text_high';
+}
+
 export interface TopicInsight {
   key: TopicKey;
   label: string;
   description: string;
+  isCustom?: boolean;
   mentionCount: number;
   mentionPct: number;
   avgCompound: number;
@@ -124,6 +175,7 @@ export interface SavedCustomDataset {
   name: string;
   createdAt: string;
   reviews: RawReviewRecord[];
+  listingMeta?: Record<string, ListingMeta>;
 }
 
 export interface ScoreRangeFilter {
@@ -139,6 +191,8 @@ export interface ActiveFilters {
   neighborhood: string;
   topic: TopicKey | '';
   keyword: string;
+  month: string;
+  mismatchOnly: boolean;
   scoreRange: ScoreRangeFilter | null;
   search: string;
 }
